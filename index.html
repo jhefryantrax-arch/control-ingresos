@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Control de Ingresos y Gastos</title>
+  <meta name="description" content="Calendario diario de ingresos con resumen semanal, mensual, total anual y movimientos + / −. Instalable y funcional sin conexión." />
+  <meta name="theme-color" content="#0d9488" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Mis Ingresos" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">
+          <img src="./icons/icon-192.png" alt="Icono Control de Ingresos" width="40" height="40" />
+        </div>
+        <div style="min-width:0">
+          <h1 class="brand-title">Control de Ingresos</h1>
+          <p class="brand-sub">Calendario diario · Semanas · Meses · Año · + / −</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="stepper" role="group" aria-label="Cambiar año">
+          <button id="yearPrevBtn" type="button" aria-label="Año anterior">‹</button>
+          <span id="headerYearLabel" class="tabular">2026</span>
+          <button id="yearNextBtn" type="button" aria-label="Año siguiente">›</button>
+        </div>
+
+        <select id="currencySelect" aria-label="Moneda" class="input-base select-inline">
+          <option value="S/ ">S/ (PEN)</option>
+          <option value="$ ">$ (USD)</option>
+          <option value="€ ">€ (EUR)</option>
+          <option value="MX$ ">MX$ (MXN)</option>
+          <option value="COP$ ">COP$ (COP)</option>
+          <option value="CLP$ ">CLP$ (CLP)</option>
+          <option value="ARS$ ">ARS$ (ARS)</option>
+        </select>
+
+        <button id="themeToggleBtn" type="button" class="btn btn-ghost btn-icon" aria-label="Cambiar tema claro u oscuro" title="Cambiar tema">
+          <span id="themeIcon" aria-hidden="true">◐</span>
+        </button>
+
+        <button id="installHeaderBtn" type="button" class="btn btn-primary hidden">
+          Instalar
+        </button>
+
+        <div class="menu-wrap">
+          <button id="dataMenuBtn" type="button" class="btn btn-ghost" aria-haspopup="menu" aria-expanded="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Datos</span>
+          </button>
+          <div id="dataMenu" class="dropdown-menu hidden" role="menu">
+            <button id="installMenuBtn" type="button" class="dropdown-item" role="menuitem">Instalar app en celular</button>
+            <div class="dropdown-divider"></div>
+            <button id="exportCsvBtn" type="button" class="dropdown-item" role="menuitem">Exportar CSV (Excel)</button>
+            <button id="exportJsonBtn" type="button" class="dropdown-item" role="menuitem">Guardar respaldo JSON</button>
+            <label class="dropdown-item" role="menuitem" style="cursor:pointer">
+              Importar respaldo JSON
+              <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
+            </label>
+            <div class="dropdown-divider"></div>
+            <button id="loadDemoBtn" type="button" class="dropdown-item" role="menuitem">Cargar datos de ejemplo</button>
+            <button id="clearAllBtn" type="button" class="dropdown-item danger" role="menuitem">Limpiar todos los datos</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Offline Indicator -->
+    <div id="offlineBanner" class="banner banner-warning hidden" role="status">
+      <span><strong>Sin conexión.</strong> La app sigue funcionando normalmente y tus cambios se guardan en este dispositivo.</span>
+    </div>
+
+    <!-- Install Promo Banner -->
+    <div id="installBanner" class="banner banner-primary hidden">
+      <div>
+        <strong>Instala esta app en tu pantalla de inicio</strong>
+        <span class="text-muted text-xs" style="display:block">Ábrela como app nativa y úsala incluso sin internet.</span>
+      </div>
+      <div class="banner-actions">
+        <button id="installBannerBtn" type="button" class="btn btn-primary btn-sm">Instalar app</button>
+        <button id="installBannerDismissBtn" type="button" class="btn btn-subtle btn-sm">Ahora no</button>
+      </div>
+    </div>
+
+    <!-- Demo Banner -->
+    <div id="demoBanner" class="banner banner-primary hidden">
+      <div>
+        <strong>Vista previa con datos de ejemplo.</strong>
+        <span class="text-muted text-xs"> Puedes editar cualquier día o limpiar todo para empezar con tus datos reales.</span>
+      </div>
+      <div class="banner-actions">
+        <button id="bannerClearBtn" type="button" class="btn btn-primary btn-sm">Empezar en blanco</button>
+        <button id="bannerDismissBtn" type="button" class="btn btn-subtle btn-sm">Ocultar</button>
+      </div>
+    </div>
+
+    <!-- KPI Summary Strip -->
+    <section class="kpi-grid" aria-label="Resumen general">
+      <div class="kpi-card">
+        <p id="kpiMonthNetLabel" class="kpi-label">Neto del mes</p>
+        <p id="kpiMonthNetValue" class="kpi-value tabular">S/ 0.00</p>
+        <p id="kpiMonthNetSub" class="kpi-sub">0 días con registro</p>
+      </div>
+      <div class="kpi-card">
+        <p class="kpi-label">Ingresos (+) del mes</p>
+        <p id="kpiMonthIncValue" class="kpi-value tabular text-success">S/ 0.00</p>
+        <p id="kpiMonthIncSub" class="kpi-sub">Diarios + extras</p>
+      </div>
+      <div class="kpi-card">
+        <p class="kpi-label">Gastos (−) del mes</p>
+        <p id="kpiMonthExpValue" class="kpi-value tabular text-error">S/ 0.00</p>
+        <p id="kpiMonthExpSub" class="kpi-sub">0 gastos en el mes</p>
+      </div>
+      <div class="kpi-card">
+        <p id="kpiYearNetLabel" class="kpi-label">Ingreso neto anual</p>
+        <p id="kpiYearNetValue" class="kpi-value tabular">S/ 0.00</p>
+        <p id="kpiYearNetSub" class="kpi-sub">Promedio mensual: S/ 0.00</p>
+      </div>
+    </section>
+
+    <!-- Main Top Grid: Calendar + Weeks -->
+    <div class="main-grid">
+      <!-- Block 1: Daily Calendar -->
+      <section id="sec-calendario" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Calendario de ingresos diarios</h2>
+            <p class="card-sub">Toca cualquier día para registrar tu ganancia diaria, extras (+) o gastos (−)</p>
+          </div>
+          <div class="cal-nav">
+            <button id="monthPrevBtn" type="button" class="btn btn-subtle btn-icon" aria-label="Mes anterior">‹</button>
+            <select id="monthSelect" aria-label="Seleccionar mes" class="input-base select-inline"></select>
+            <button id="monthNextBtn" type="button" class="btn btn-subtle btn-icon" aria-label="Mes siguiente">›</button>
+            <button id="todayBtn" type="button" class="btn btn-subtle btn-sm">Hoy</button>
+          </div>
+        </div>
+
+        <div class="cal-weekdays" aria-hidden="true">
+          <div>Lun</div><div>Mar</div><div>Mié</div><div>Jue</div><div>Vie</div><div>Sáb</div><div>Dom</div>
+        </div>
+        <div id="calendarGrid" class="cal-grid" style="margin-top:4px"></div>
+
+        <div class="cal-legend">
+          <div class="legend-items">
+            <span class="legend-dot"><span class="dot dot-success"></span>Positivo</span>
+            <span class="legend-dot"><span class="dot dot-error"></span>Negativo</span>
+            <span class="legend-dot"><span class="dot dot-today"></span>Hoy</span>
+          </div>
+          <span id="calendarHintText" class="tabular"></span>
+        </div>
+      </section>
+
+      <!-- Block 2: Weekly Summary -->
+      <section id="sec-semanas" class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Semanas del mes</h2>
+            <p id="weeksSubtitle" class="card-sub">Suma por semana</p>
+          </div>
+          <button id="clearWeekHighlightBtn" type="button" class="toast-action hidden">Quitar filtro</button>
+        </div>
+
+        <div id="weeksList" class="weeks-list"></div>
+
+        <div class="weeks-footer">
+          <div class="summary-line">
+            <span>Ingresos diarios base</span>
+            <span id="weeksTotalBase" class="tabular font-semibold" style="color:var(--fg)">S/ 0.00</span>
+          </div>
+          <div class="summary-line">
+            <span>Ingresos extra (+)</span>
+            <span id="weeksTotalExtra" class="tabular font-semibold text-success">+S/ 0.00</span>
+          </div>
+          <div class="summary-line">
+            <span>Gastos (−)</span>
+            <span id="weeksTotalExp" class="tabular font-semibold text-error">−S/ 0.00</span>
+          </div>
+          <div class="summary-line summary-line-total">
+            <span>Total del mes</span>
+            <span id="weeksTotalNet" class="tabular">S/ 0.00</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Block 3: Income (+) and Expenses (−) -->
+    <section id="sec-movimientos" class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Ingresos extra (+) y Gastos (−)</h2>
+          <p class="card-sub">Todo lo que agregues se suma o resta automáticamente en el calendario, las semanas, los meses y el total anual.</p>
+        </div>
+        <div id="txEditingBadge" class="banner banner-primary hidden" style="padding:4px 10px; font-size:12px">
+          <span>Editando movimiento</span>
+          <button id="cancelEditTxBtn" type="button" class="toast-action">Cancelar</button>
+        </div>
+      </div>
+
+      <form id="txForm" class="tx-form">
+        <div class="tx-grid">
+          <div class="field">
+            <label>Tipo</label>
+            <div class="type-toggle">
+              <button type="button" id="txTypeIncome" class="type-btn">+ Ingreso</button>
+              <button type="button" id="txTypeExpense" class="type-btn">− Gasto</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="txDate">Fecha</label>
+            <input id="txDate" type="date" required class="input-base" />
+          </div>
+          <div class="field">
+            <label for="txDesc">Descripción</label>
+            <input id="txDesc" type="text" placeholder="Ej: Propinas, venta extra, gasolina..." maxlength="80" class="input-base" />
+          </div>
+          <div class="field">
+            <label for="txCat">Categoría</label>
+            <select id="txCat" class="input-base"></select>
+          </div>
+          <div class="field">
+            <label for="txAmount">Monto</label>
+            <input id="txAmount" type="text" inputmode="decimal" placeholder="0.00" required class="input-base tabular font-bold" />
+          </div>
+        </div>
+        <div class="tx-form-foot">
+          <p id="txFormError" class="form-error"></p>
+          <button type="submit" id="txSubmitBtn" class="btn btn-primary">Agregar movimiento</button>
+        </div>
+      </form>
+
+      <div class="filters-bar">
+        <div class="filters-left">
+          <select id="txScopeFilter" aria-label="Filtrar por periodo" class="input-base input-compact" style="width:auto; background:var(--bg)">
+            <option value="month">Este mes</option>
+            <option value="day">Día seleccionado</option>
+            <option value="year">Todo el año</option>
+            <option value="all">Todos los registros</option>
+          </select>
+          <div class="segmented" role="group" aria-label="Filtrar por tipo">
+            <button type="button" data-tx-filter="all" class="seg-btn">Todos</button>
+            <button type="button" data-tx-filter="income" class="seg-btn">+ Ingresos</button>
+            <button type="button" data-tx-filter="expense" class="seg-btn">− Gastos</button>
+          </div>
+        </div>
+        <div class="search-wrap">
+          <input id="txSearch" type="search" placeholder="Buscar descripción o categoría..." class="input-base input-compact" />
+        </div>
+      </div>
+
+      <div class="subtotal-strip">
+        <span><strong id="txCountLabel" class="tabular">0</strong> movimientos</span>
+        <span>Ingresos (+): <strong id="txSumInc" class="text-success tabular">S/ 0.00</strong></span>
+        <span>Gastos (−): <strong id="txSumExp" class="text-error tabular">S/ 0.00</strong></span>
+        <span>Impacto neto: <strong id="txSumNet" class="tabular">S/ 0.00</strong></span>
+      </div>
+
+      <div id="txListContainer"></div>
+    </section>
+
+    <!-- Block 4: Monthly Totals & Annual Income -->
+    <section id="sec-anual" class="card">
+      <div class="card-head">
+        <div>
+          <h2 id="annualTitle" class="card-title">Meses del año e ingreso anual — 2026</h2>
+          <p class="card-sub">Toca cualquier mes para abrirlo en el calendario y revisar sus semanas</p>
+        </div>
+        <div class="stepper" role="group" aria-label="Cambiar año anual">
+          <button id="annualYearPrev" type="button" aria-label="Año anterior">‹</button>
+          <span id="annualYearLabel" class="tabular">2026</span>
+          <button id="annualYearNext" type="button" aria-label="Año siguiente">›</button>
+        </div>
+      </div>
+
+      <div class="annual-hero">
+        <div>
+          <p class="hero-label">Ingreso anual neto</p>
+          <p id="annualNetTotal" class="hero-value tabular">S/ 0.00</p>
+        </div>
+        <div>
+          <p class="hero-label">Ingresos anuales (+)</p>
+          <p id="annualIncTotal" class="hero-value tabular text-success">S/ 0.00</p>
+          <p id="annualBaseSub" class="hero-sub tabular">Diario base: S/ 0.00</p>
+        </div>
+        <div>
+          <p class="hero-label">Gastos anuales (−)</p>
+          <p id="annualExpTotal" class="hero-value tabular text-error">S/ 0.00</p>
+          <p id="annualExpCountSub" class="hero-sub tabular">0 gastos en el año</p>
+        </div>
+        <div>
+          <p class="hero-label">Mejor mes</p>
+          <p id="annualBestMonth" class="hero-value">—</p>
+          <p id="annualBestMonthVal" class="hero-sub tabular">S/ 0.00</p>
+        </div>
+      </div>
+
+      <div class="chart-head">
+        <span class="font-semibold">Comparativa mensual (neto)</span>
+        <div class="legend-items">
+          <span class="legend-dot"><span class="dot dot-success" style="border-radius:3px"></span>Positivo</span>
+          <span class="legend-dot"><span class="dot dot-error" style="border-radius:3px"></span>Negativo</span>
+        </div>
+      </div>
+      <div id="annualChart" class="chart-wrap"></div>
+
+      <div id="monthsGrid" class="months-grid"></div>
+    </section>
+
+    <footer class="app-footer">
+      Tus datos se guardan localmente en tu dispositivo y funcionan sin internet. Usa <strong>Datos → Guardar respaldo JSON</strong> para hacer copias de seguridad.
+    </footer>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Navegación principal móvil">
+    <a href="#sec-calendario" class="bnav-item is-active" data-nav="sec-calendario">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+        <line x1="16" y1="2" x2="16" y2="6"></line>
+        <line x1="8" y1="2" x2="8" y2="6"></line>
+        <line x1="3" y1="10" x2="21" y2="10"></line>
+      </svg>
+      <span>Calendario</span>
+    </a>
+    <a href="#sec-semanas" class="bnav-item" data-nav="sec-semanas">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="8" y1="6" x2="21" y2="6"></line>
+        <line x1="8" y1="12" x2="21" y2="12"></line>
+        <line x1="8" y1="18" x2="21" y2="18"></line>
+        <line x1="3" y1="6" x2="3.01" y2="6"></line>
+        <line x1="3" y1="12" x2="3.01" y2="12"></line>
+        <line x1="3" y1="18" x2="3.01" y2="18"></line>
+      </svg>
+      <span>Semanas</span>
+    </a>
+    <a href="#sec-movimientos" class="bnav-item" data-nav="sec-movimientos">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+      <span>+ / −</span>
+    </a>
+    <a href="#sec-anual" class="bnav-item" data-nav="sec-anual">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="20" x2="18" y2="10"></line>
+        <line x1="12" y1="20" x2="12" y2="4"></line>
+        <line x1="6" y1="20" x2="6" y2="14"></line>
+      </svg>
+      <span>Año</span>
+    </a>
+  </nav>
+
+  <!-- Day Editor Modal -->
+  <div id="dayModalOverlay" class="modal-overlay hidden">
+    <div id="dayModal" role="dialog" aria-modal="true" aria-labelledby="dayModalTitle" class="modal-panel">
+      <div class="modal-header">
+        <div class="row-gap flex-1">
+          <button id="modalPrevDay" type="button" class="btn btn-subtle btn-icon" aria-label="Día anterior">‹</button>
+          <h3 id="dayModalTitle" class="modal-title flex-1">Lunes, 21 de diciembre de 2026</h3>
+          <button id="modalNextDay" type="button" class="btn btn-subtle btn-icon" aria-label="Día siguiente">›</button>
+        </div>
+        <button id="modalCloseBtn" type="button" class="btn btn-subtle btn-icon" aria-label="Cerrar">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="formula-bar">
+          <div>
+            <p class="f-label">Base</p>
+            <p id="modalSumBase" class="f-val tabular">0</p>
+          </div>
+          <div>
+            <p class="f-label">Extras +</p>
+            <p id="modalSumExtra" class="f-val tabular text-success">+0</p>
+          </div>
+          <div>
+            <p class="f-label">Gastos −</p>
+            <p id="modalSumExp" class="f-val tabular text-error">−0</p>
+          </div>
+          <div class="f-net">
+            <p class="f-label">Neto</p>
+            <p id="modalSumNet" class="f-val tabular">0</p>
+          </div>
+        </div>
+
+        <form id="modalDailyForm" style="display:flex; flex-direction:column; gap:12px">
+          <div class="field">
+            <label for="modalDailyInput" style="color:var(--fg)">¿Cuánto ganaste este día? (Ingreso diario base)</label>
+            <div class="row-gap">
+              <div class="input-prefix-wrap">
+                <span id="modalCurrencyPrefix" class="input-prefix">S/</span>
+                <input id="modalDailyInput" type="text" inputmode="decimal" placeholder="0.00" class="input-base input-daily-big tabular" />
+              </div>
+              <button type="submit" class="btn btn-primary" style="min-height:44px; padding:0 16px">Guardar</button>
+            </div>
+            <div class="quick-chips">
+              <span class="text-xs text-muted">Sumar rápido:</span>
+              <button type="button" data-quick-add="20" class="btn btn-subtle btn-xs tabular quick-add-btn">+20</button>
+              <button type="button" data-quick-add="50" class="btn btn-subtle btn-xs tabular quick-add-btn">+50</button>
+              <button type="button" data-quick-add="100" class="btn btn-subtle btn-xs tabular quick-add-btn">+100</button>
+              <button type="button" data-quick-add="200" class="btn btn-subtle btn-xs tabular quick-add-btn">+200</button>
+              <button type="button" id="modalZeroDailyBtn" class="btn btn-subtle btn-xs text-muted" style="margin-left:auto">Dejar en 0</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="modalDailyNote">Nota del día (opcional)</label>
+            <input id="modalDailyNote" type="text" maxlength="100" placeholder="Ej: Turno completo, feria, día tranquilo..." class="input-base input-compact" />
+          </div>
+        </form>
+
+        <div style="border-top:1px solid var(--border); padding-top:14px; display:flex; flex-direction:column; gap:10px">
+          <h4 class="text-xs font-bold text-muted" style="text-transform:uppercase; letter-spacing:0.04em">Movimientos (+ / −) de este día</h4>
+
+          <form id="modalTxForm" class="tx-form" style="padding:12px; gap:8px">
+            <div class="type-toggle">
+              <button type="button" id="modalTxIncomeBtn" class="type-btn">+ Ingreso extra</button>
+              <button type="button" id="modalTxExpenseBtn" class="type-btn">− Gasto</button>
+            </div>
+            <div style="display:grid; grid-template-columns:1.4fr 1fr; gap:8px">
+              <input id="modalTxDesc" type="text" placeholder="Descripción" maxlength="80" class="input-base input-compact" />
+              <input id="modalTxAmount" type="text" inputmode="decimal" placeholder="Monto" required class="input-base input-compact tabular font-bold" />
+            </div>
+            <div class="row-gap">
+              <select id="modalTxCat" aria-label="Categoría" class="input-base input-compact flex-1"></select>
+              <button type="submit" class="btn btn-primary btn-sm">Añadir al día</button>
+            </div>
+          </form>
+
+          <div id="modalTxList" class="modal-tx-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- iOS / Manual Install Help Modal -->
+  <div id="iosModalOverlay" class="modal-overlay center-always hidden">
+    <div role="dialog" aria-modal="true" aria-labelledby="iosModalTitle" class="modal-panel modal-panel-sm" style="display:flex; flex-direction:column; gap:14px">
+      <div class="row-between">
+        <h3 id="iosModalTitle" style="font-size:16px; font-weight:700">Instalar en tu celular</h3>
+        <button id="iosModalCloseBtn" type="button" class="btn btn-subtle btn-icon" aria-label="Cerrar">×</button>
+      </div>
+      <p id="installHelpIntro" class="text-sm text-muted">Sigue estos pasos para tener la app en tu pantalla de inicio y usarla sin internet:</p>
+      <div style="display:flex; flex-direction:column; gap:12px">
+        <div>
+          <p class="text-xs font-bold text-primary" style="margin-bottom:6px">iPhone / iPad (Safari)</p>
+          <ol class="ios-steps">
+            <li>Toca el botón <strong>Compartir</strong> (cuadrado con flecha hacia arriba).</li>
+            <li>Desplázate y selecciona <strong>Añadir a pantalla de inicio</strong>.</li>
+            <li>Pulsa <strong>Añadir</strong> arriba a la derecha.</li>
+          </ol>
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:10px">
+          <p class="text-xs font-bold text-primary" style="margin-bottom:6px">Android (Chrome / Edge)</p>
+          <ol class="ios-steps">
+            <li>Abre el menú <strong>⋮</strong> en la esquina superior derecha.</li>
+            <li>Toca <strong>Instalar app</strong> o <strong>Añadir a pantalla principal</strong>.</li>
+          </ol>
+        </div>
+      </div>
+      <button id="iosModalOkBtn" type="button" class="btn btn-primary" style="width:100%">Entendido</button>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="confirmOverlay" class="modal-overlay center-always hidden">
+    <div role="alertdialog" aria-modal="true" class="modal-panel modal-panel-sm" style="display:flex; flex-direction:column; gap:16px">
+      <div style="display:flex; flex-direction:column; gap:6px">
+        <h3 id="confirmTitle" style="font-size:16px; font-weight:700">¿Confirmar acción?</h3>
+        <p id="confirmBody" class="text-sm text-muted"></p>
+      </div>
+      <div class="row-gap" style="justify-content:flex-end">
+        <button id="confirmCancelBtn" type="button" class="btn btn-subtle">Cancelar</button>
+        <button id="confirmOkBtn" type="button" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button id="toastUndoBtn" type="button" class="toast-action hidden">Deshacer</button>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
