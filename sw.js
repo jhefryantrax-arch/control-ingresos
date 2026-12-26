@@ -1,4 +1,4 @@
-const CACHE_NAME = 'control-ingresos-v2';
+const CACHE_NAME = 'control-ingresos-v3';
 // Plan de recordatorios escrito por app.js; sobrevive a los cambios de versión
 const REMINDERS_CACHE = 'control-ingresos-recordatorios';
 const APP_SHELL = [
@@ -102,10 +102,10 @@ async function showDueReminders() {
   const plan = await read('./reminders-plan');
   const shown = await read('./reminders-shown');
   const now = Date.now();
-  const today = new Date().toDateString();
+  const peruDay = (ms) => Math.floor((ms - 5 * 3600000) / 86400000); // Perú: UTC-5
 
   const due = plan.filter((r) =>
-    r.at <= now && new Date(r.at).toDateString() === today && !shown.includes(r.id));
+    r.at <= now && peruDay(r.at) === peruDay(now) && !shown.includes(r.id));
   for (const r of due) {
     await self.registration.showNotification(r.title, {
       body: r.body,

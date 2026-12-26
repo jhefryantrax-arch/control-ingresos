@@ -39,8 +39,8 @@ Luego abre `http://localhost:8080` (`localhost` también permite probar el Servi
 ## Recordatorios
 
 - **Ingresos del día** (20:00): solo si ese día no registraste ingresos.
-- **Agenda, 3 días antes** (09:00): "En 3 días vence tu recibo Claro".
-- **Agenda, desde el día de vencimiento y cada día hasta completarlo** (09:00): "Tienes una deuda pendiente: Claro".
+- **Agenda, cada día desde 3 días antes** (09:00): "En 3 días vence tu recibo Claro", "Mañana vence...", "Hoy es el último día para pagar...".
+- **Agenda, después del vencimiento y cada día hasta completarlo** (09:00): "Tienes una deuda pendiente: Claro".
 
 En el navegador, con la app cerrada, los avisos **no están garantizados**. En el APK los programa Android; ver [`android/README.md`](android/README.md).
 

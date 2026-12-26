@@ -14,7 +14,14 @@
     expense: ['Transporte', 'Comida', 'Insumos', 'Servicios', 'Alquiler', 'Personal', 'Otro gasto']
   };
 
-  const todayObj = new Date();
+  // Fechas y avisos siempre en hora de Perú (UTC-5, sin horario de verano)
+  const PERU_OFFSET_HOURS = 5;
+  function peruNow(ms = Date.now()) {
+    const p = new Date(ms - PERU_OFFSET_HOURS * 3600000);
+    return new Date(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate());
+  }
+
+  const todayObj = peruNow();
   const TODAY_KEY = toDateKey(todayObj.getFullYear(), todayObj.getMonth(), todayObj.getDate());
 
   const state = {
@@ -555,8 +562,8 @@
   }
 
   // Se calcula en cada uso: la app puede quedar abierta de un día para otro
-  function currentDateKey() {
-    const now = new Date();
+  function currentDateKey(ms) {
+    const now = peruNow(ms);
     return toDateKey(now.getFullYear(), now.getMonth(), now.getDate());
   }
 
@@ -1011,7 +1018,7 @@
   function timestampAt(dateKey, time) {
     const { year, month, day } = parseDateKey(dateKey);
     const [h, m] = time.split(':').map(Number);
-    return new Date(year, month, day, h, m).getTime();
+    return Date.UTC(year, month, day, h + PERU_OFFSET_HOURS, m);
   }
 
   // "Pago recibo Claro" -> "recibo Claro"
@@ -1019,11 +1026,13 @@
     return title.replace(/^(pago|pagar|cobro|cobrar)\s+(de\s+|del\s+|a\s+)?/i, '').trim() || title;
   }
 
-  function reminderBeforeText(item) {
+  // Avisos desde 3 días antes hasta el mismo día (daysLeft = 0)
+  function reminderBeforeText(item, daysLeft) {
     const name = reminderName(item.title);
-    if (item.kind === 'collect') return `En ${REMINDER_DAYS_BEFORE} días tienes un cobro: ${name}`;
-    if (/^recibo\b/i.test(name)) return `En ${REMINDER_DAYS_BEFORE} días vence tu ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
-    return `En ${REMINDER_DAYS_BEFORE} días vence: ${name}`;
+    const when = daysLeft === 0 ? 'Hoy' : daysLeft === 1 ? 'Mañana' : `En ${daysLeft} días`;
+    if (item.kind === 'collect') return `${when} tienes un cobro: ${name}`;
+    const what = /^recibo\b/i.test(name) ? ` tu ${name.charAt(0).toLowerCase()}${name.slice(1)}` : `: ${name}`;
+    return daysLeft === 0 ? `Hoy es el último día para pagar${what}` : `${when} vence${what}`;
   }
 
   function reminderPendingText(items, kind) {
@@ -1052,14 +1061,16 @@
         plan.push({ id: `daily:${day}`, at: timestampAt(day, dailyTime), title: '¿Ya añadiste tus ingresos hoy?', body: 'Toca para registrarlos.' });
       }
 
-      const target = shiftDateKey(day, REMINDER_DAYS_BEFORE);
-      pending.filter((a) => a.date === target).forEach((a) => {
-        plan.push({ id: `soon:${a.id}:${day}`, at: timestampAt(day, agendaTime), title: reminderBeforeText(a), body: amountOf([a]) });
-      });
+      for (let left = 0; left <= REMINDER_DAYS_BEFORE; left++) {
+        const target = shiftDateKey(day, left);
+        pending.filter((a) => a.date === target).forEach((a) => {
+          plan.push({ id: `soon:${a.id}:${day}`, at: timestampAt(day, agendaTime), title: reminderBeforeText(a, left), body: amountOf([a]) });
+        });
+      }
 
-      // Un solo aviso diario por tipo, aunque haya varios pendientes
+      // Ya vencidos: un solo aviso diario por tipo, aunque haya varios pendientes
       ['pay', 'collect'].forEach((kind) => {
-        const due = pending.filter((a) => a.kind === kind && a.date <= day);
+        const due = pending.filter((a) => a.kind === kind && a.date < day);
         if (due.length) {
           plan.push({ id: `${kind}:${day}`, at: timestampAt(day, agendaTime), title: reminderPendingText(due, kind), body: amountOf(due) });
         }
@@ -1149,8 +1160,13 @@
   }
 
   async function testReminder() {
-    const title = '¿Ya añadiste tus ingresos hoy?';
-    const body = 'Este es un aviso de prueba.';
+    // Muestra el próximo aviso real de la agenda; si no hay, el de ingresos
+    const plan = buildReminderPlan().filter((r) => r.at > Date.now());
+    const next = plan.find((r) => !r.id.startsWith('daily:')) || plan[0];
+    const title = next ? next.title : '¿Ya añadiste tus ingresos hoy?';
+    const body = next
+      ? `Prueba. El aviso real llegará el ${formatSlashDate(currentDateKey(next.at))} a las ${next.id.startsWith('daily:') ? state.reminders.dailyTime : state.reminders.agendaTime}.`
+      : 'Este es un aviso de prueba.';
     if (reminderEngine() === 'apk') {
       window.AndroidBridge.testReminder(title, body);
       return;
@@ -2453,6 +2469,9 @@
   updateInstallUI();
   renderAll();
   if (isAndroidApk()) {
+    if (typeof window.AndroidBridge.appVersion === 'function') {
+      document.getElementById('appVersion').textContent = `Versión ${window.AndroidBridge.appVersion()}`;
+    }
     const bar = document.getElementById('androidBackupBar');
     if (bar && !hasAccountSupport()) bar.classList.remove('hidden');
     document.getElementById('exportJsonBtn').textContent = 'Guardar en Google Drive / archivo';
