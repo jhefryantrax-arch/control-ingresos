@@ -1431,7 +1431,7 @@
     renderAccount();
   }
 
-  // Al abrir, al volver internet o con "Guardar ahora": primero se mira qué hay en Google
+  // Al abrir, al volver internet o con "Sincronizar": primero se mira qué hay en Google
   function cloudSync() {
     if (cloudConflict) document.getElementById('conflictOverlay').classList.remove('hidden');
     else { cloudPaused = false; cloudLoadNow(); }
@@ -1555,17 +1555,20 @@
     const signedIn = Boolean(cloud.email);
     let status = 'Guarda toda tu información en tu cuenta y recupérala si cambias de celular.';
     if (signedIn) {
-      if (cloudConflict) status = 'Hay dos versiones de tus datos. Toca "Guardar ahora" para elegir.';
+      if (cloudConflict) status = 'Hay dos versiones de tus datos. Toca "Sincronizar" para elegir.';
       else if (cloudError) status = cloudError;
       else if (cloudBusy) status = 'Sincronizando...';
       else if (state.isDemo) status = 'Se guardará cuando registres tus propios datos.';
       else if (cloudHash() !== cloud.hash) status = 'Cambios pendientes de guardar...';
-      else status = `Todo guardado (${new Date(cloud.savedAt).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}).`;
+      else status = `Guardado automático activo. Último cambio guardado: ${new Date(cloud.savedAt).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     } else if (cloudError) {
       status = cloudError;
     }
     document.getElementById('googleTitle').textContent = signedIn ? cloud.email : 'Cuenta de Google';
     document.getElementById('googleStatus').textContent = status;
+    document.getElementById('footerText').textContent = signedIn
+      ? 'Tus datos se guardan solos en tu cuenta de Google y también funcionan sin internet.'
+      : 'Tus datos se guardan en este dispositivo y funcionan sin internet. Inicia sesión con Google para guardarlos también en tu cuenta.';
     document.getElementById('googleSignInBtn').classList.toggle('hidden', signedIn && cloudError !== CLOUD_ERRORS.signin);
     document.getElementById('googleSyncBtn').classList.toggle('hidden', !signedIn);
     document.getElementById('googleSignOutBtn').classList.toggle('hidden', !signedIn);
@@ -2477,7 +2480,6 @@
     document.getElementById('exportJsonBtn').textContent = 'Guardar en Google Drive / archivo';
     document.getElementById('nativeImportBtn').classList.remove('hidden');
     document.getElementById('webImportLabel').classList.add('hidden');
-    document.getElementById('footerText').textContent = 'Tus datos se guardan en este celular y funcionan sin internet. Inicia sesión con Google para guardarlos también en tu cuenta.';
     const quickBtn = document.getElementById('quickDriveSaveBtn');
     if (quickBtn) quickBtn.addEventListener('click', exportJson);
     const nativeImp = document.getElementById('nativeImportBtn');
