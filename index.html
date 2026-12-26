@@ -16,6 +16,10 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="./styles.css" />
+  <script>
+    // Solo en el APK: con PIN activo, nada se muestra hasta desbloquear
+    if (window.AndroidBridge && AndroidBridge.pinEnabled && AndroidBridge.pinEnabled()) document.documentElement.classList.add('locked');
+  </script>
 </head>
 <body>
   <div class="app-shell">
@@ -71,7 +75,8 @@
             <div class="dropdown-divider"></div>
             <button id="exportCsvBtn" type="button" class="dropdown-item" role="menuitem">Exportar CSV (Excel)</button>
             <button id="exportJsonBtn" type="button" class="dropdown-item" role="menuitem">Guardar respaldo JSON</button>
-            <label class="dropdown-item" role="menuitem" style="cursor:pointer">
+            <button id="nativeImportBtn" type="button" class="dropdown-item hidden" role="menuitem">Restaurar desde Google Drive</button>
+            <label id="webImportLabel" class="dropdown-item" role="menuitem" style="cursor:pointer">
               Importar respaldo JSON
               <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden" />
             </label>
@@ -82,6 +87,26 @@
         </div>
       </div>
     </header>
+
+    <!-- Daily income reminder (in-app) -->
+    <div id="dailyBanner" class="banner banner-primary hidden" role="status">
+      <strong class="flex-1">¿Ya añadiste tus ingresos hoy?</strong>
+      <div class="banner-actions">
+        <button id="dailyBannerAddBtn" type="button" class="btn btn-primary btn-sm">Añadir</button>
+        <button id="dailyBannerHideBtn" type="button" class="btn btn-subtle btn-sm">Ocultar</button>
+      </div>
+    </div>
+
+    <!-- Agenda Alerts Banner -->
+    <div id="agendaBanner" class="banner hidden" role="status">
+      <div class="flex-1">
+        <strong id="agendaBannerTitle"></strong>
+        <ul id="agendaBannerList" class="agenda-alert-list"></ul>
+      </div>
+      <div class="banner-actions">
+        <button id="agendaBannerBtn" type="button" class="btn btn-subtle btn-sm">Ver agenda</button>
+      </div>
+    </div>
 
     <!-- Offline Indicator -->
     <div id="offlineBanner" class="banner banner-warning hidden" role="status">
@@ -98,6 +123,12 @@
         <button id="installBannerBtn" type="button" class="btn btn-primary btn-sm">Instalar app</button>
         <button id="installBannerDismissBtn" type="button" class="btn btn-subtle btn-sm">Ahora no</button>
       </div>
+    </div>
+
+    <!-- Native Google Backup Indicator (shown inside Android APK) -->
+    <div id="androidBackupBar" class="banner hidden" style="padding:8px 12px; font-size:12px">
+      <span>☁️ <strong>Respaldo Google activo:</strong> Android guarda tu copia automática en tu cuenta.</span>
+      <button id="quickDriveSaveBtn" type="button" class="btn btn-subtle btn-xs">Guardar en Drive</button>
     </div>
 
     <!-- Demo Banner -->
@@ -200,6 +231,65 @@
         </div>
       </section>
     </div>
+
+    <!-- Block: Agenda of upcoming collections / payments -->
+    <section id="sec-agenda" class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Agenda de próximos cobros / pagos</h2>
+          <p class="card-sub">Son recordatorios: no se suman ni se restan de tus ingresos.</p>
+        </div>
+        <span id="agendaPendingLabel" class="text-xs text-muted tabular"></span>
+      </div>
+
+      <form id="agendaForm" class="tx-form" novalidate>
+        <div class="type-toggle" role="group" aria-label="Pago o cobro">
+          <button type="button" id="agendaKindPay" class="type-btn">Pago (lo debo)</button>
+          <button type="button" id="agendaKindCollect" class="type-btn">Cobro (me deben)</button>
+        </div>
+        <div class="agenda-grid">
+          <div class="field">
+            <label for="agendaDate">Fecha</label>
+            <input id="agendaDate" type="date" required class="input-base" />
+          </div>
+          <div class="field">
+            <label for="agendaTitle">Concepto</label>
+            <input id="agendaTitle" type="text" placeholder="Ej: Pago recibo Claro" maxlength="80" required class="input-base" />
+          </div>
+          <div class="field">
+            <label for="agendaAmount">Monto estimado (opcional)</label>
+            <input id="agendaAmount" type="text" inputmode="decimal" placeholder="0.00" class="input-base tabular font-bold" />
+          </div>
+        </div>
+        <div class="tx-form-foot">
+          <p id="agendaFormError" class="form-error" role="alert"></p>
+          <button type="submit" class="btn btn-primary">Agregar a la agenda</button>
+        </div>
+      </form>
+
+      <div id="agendaList" class="agenda-list"></div>
+
+      <div class="reminder-box">
+        <div class="row-between">
+          <div style="min-width:0">
+            <h3 class="reminder-title">Recordatorios en el celular</h3>
+            <p id="reminderStatus" class="card-sub" role="status"></p>
+          </div>
+          <button id="reminderToggleBtn" type="button" class="btn btn-primary btn-sm" style="flex-shrink:0">Activar</button>
+        </div>
+        <div id="reminderOptions" class="reminder-options hidden">
+          <div class="field">
+            <label for="reminderDailyTime">Ingresos del día</label>
+            <input id="reminderDailyTime" type="time" required class="input-base" />
+          </div>
+          <div class="field">
+            <label for="reminderAgendaTime">Agenda</label>
+            <input id="reminderAgendaTime" type="time" required class="input-base" />
+          </div>
+          <button id="reminderTestBtn" type="button" class="btn btn-subtle">Probar aviso</button>
+        </div>
+      </div>
+    </section>
 
     <!-- Block 3: Income (+) and Expenses (−) -->
     <section id="sec-movimientos" class="card">
@@ -323,8 +413,36 @@
       <div id="monthsGrid" class="months-grid"></div>
     </section>
 
+    <!-- Account & security (PIN only inside the Android APK) -->
+    <section id="sec-cuenta" class="card hidden">
+      <div class="card-head"><h2 class="card-title">Cuenta y seguridad</h2></div>
+      <div class="account-row">
+        <div class="agenda-info">
+          <h3 id="googleTitle" class="reminder-title">Cuenta de Google</h3>
+          <p id="googleStatus" class="card-sub" role="status"></p>
+        </div>
+        <div class="agenda-actions">
+          <button id="googleSignInBtn" type="button" class="btn btn-primary btn-sm">Continuar con Google</button>
+          <button id="googleSyncBtn" type="button" class="btn btn-subtle btn-sm hidden">Guardar ahora</button>
+          <button id="googleSignOutBtn" type="button" class="btn btn-subtle btn-sm hidden">Cerrar sesión</button>
+        </div>
+      </div>
+      <div id="pinRow" class="account-row hidden">
+        <div class="agenda-info">
+          <h3 class="reminder-title">PIN de seguridad</h3>
+          <p id="pinStatus" class="card-sub"></p>
+        </div>
+        <div class="agenda-actions">
+          <button id="pinCreateBtn" type="button" class="btn btn-primary btn-sm">Crear PIN</button>
+          <button id="pinChangeBtn" type="button" class="btn btn-subtle btn-sm hidden">Cambiar</button>
+          <button id="pinRemoveBtn" type="button" class="btn btn-subtle btn-sm hidden">Quitar</button>
+        </div>
+      </div>
+    </section>
+
     <footer class="app-footer">
-      Tus datos se guardan localmente en tu dispositivo y funcionan sin internet. Usa <strong>Datos → Guardar respaldo JSON</strong> para hacer copias de seguridad.
+      <span id="footerText">Tus datos se guardan localmente en tu dispositivo y funcionan sin internet. Usa <strong>Datos → Guardar respaldo JSON</strong> para hacer copias de seguridad.</span>
+      <p class="app-signature">Proyecto creado por <strong>Jhefry Perez</strong><br />Iquitos - Perú</p>
     </footer>
   </div>
 
@@ -349,6 +467,13 @@
         <line x1="3" y1="18" x2="3.01" y2="18"></line>
       </svg>
       <span>Semanas</span>
+    </a>
+    <a href="#sec-agenda" class="bnav-item" data-nav="sec-agenda">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+        <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
+      </svg>
+      <span>Agenda</span>
     </a>
     <a href="#sec-movimientos" class="bnav-item" data-nav="sec-movimientos">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -490,6 +615,51 @@
         <button id="confirmOkBtn" type="button" class="btn btn-danger">Confirmar</button>
       </div>
     </div>
+  </div>
+
+  <!-- First run (APK): Google, then PIN -->
+  <div id="welcomeOverlay" class="modal-overlay center-always hidden">
+    <div role="dialog" aria-modal="true" aria-label="Protege tu información" class="modal-panel modal-panel-sm">
+      <div id="welcomeStep1" class="stack">
+        <h3 class="card-title">Guarda tu información en Google</h3>
+        <p class="text-sm text-muted">Inicia sesión y tus ingresos, gastos y agenda se guardarán solos en tu cuenta. Si cambias de celular, los recuperas.</p>
+        <button id="welcomeGoogleBtn" type="button" class="btn btn-primary">Continuar con Google</button>
+        <button id="welcomeSkipGoogleBtn" type="button" class="btn btn-subtle">Ahora no</button>
+      </div>
+      <div id="welcomeStep2" class="stack hidden">
+        <h3 class="card-title">Protege la app con un PIN</h3>
+        <p class="text-sm text-muted">Te pedirá 4 números cada vez que la abras.</p>
+        <button id="welcomePinBtn" type="button" class="btn btn-primary">Crear PIN</button>
+        <button id="welcomeSkipPinBtn" type="button" class="btn btn-subtle">Ahora no</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cloud conflict (APK) -->
+  <div id="conflictOverlay" class="modal-overlay center-always hidden">
+    <div role="alertdialog" aria-modal="true" aria-labelledby="conflictTitle" class="modal-panel modal-panel-sm stack">
+      <h3 id="conflictTitle" class="card-title">¿Qué datos quieres conservar?</h3>
+      <p id="conflictText" class="text-sm text-muted"></p>
+      <button id="conflictGoogleBtn" type="button" class="btn btn-primary">Usar los de Google</button>
+      <button id="conflictLocalBtn" type="button" class="btn btn-subtle">Usar los de este celular</button>
+      <button id="conflictLaterBtn" type="button" class="btn btn-subtle">Decidir después</button>
+    </div>
+  </div>
+
+  <!-- PIN (APK) -->
+  <div id="pinOverlay" class="pin-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pinTitle">
+    <img src="./icons/icon-192.png" alt="" width="56" height="56" />
+    <h2 id="pinTitle" class="card-title"></h2>
+    <div id="pinDots" class="pin-dots" role="img"><span></span><span></span><span></span><span></span></div>
+    <p id="pinError" class="form-error pin-error" role="alert"></p>
+    <div id="pinPad" class="pin-pad">
+      <button type="button" data-pin="1">1</button><button type="button" data-pin="2">2</button><button type="button" data-pin="3">3</button>
+      <button type="button" data-pin="4">4</button><button type="button" data-pin="5">5</button><button type="button" data-pin="6">6</button>
+      <button type="button" data-pin="7">7</button><button type="button" data-pin="8">8</button><button type="button" data-pin="9">9</button>
+      <span></span><button type="button" data-pin="0">0</button><button type="button" data-pin="del" aria-label="Borrar">⌫</button>
+    </div>
+    <button id="pinForgotBtn" type="button" class="toast-action">Olvidé mi PIN</button>
+    <button id="pinCancelBtn" type="button" class="toast-action hidden">Cancelar</button>
   </div>
 
   <!-- Toast -->

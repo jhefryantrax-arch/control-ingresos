@@ -25,12 +25,21 @@
     selectedDate: TODAY_KEY,
     daily: {},
     transactions: [],
+    agenda: [],
+    // Propio de cada dispositivo: no se incluye en el respaldo JSON
+    reminders: { enabled: false, dailyTime: '20:00', agendaTime: '09:00' },
     isDemo: false,
     demoBannerDismissed: false,
     installBannerDismissed: false
   };
 
+  // Días de anticipación para avisar de un cobro / pago
+  const AGENDA_SOON_DAYS = 7;
+
   let highlightedWeekIndex = null;
+  let agendaKind = 'pay';
+  let dailyBannerHiddenOn = '';
+  let reminderSyncTimer = null;
   let txType = 'expense';
   let modalTxType = 'expense';
   let txFilterType = 'all';
@@ -127,8 +136,12 @@
     }[ch]));
   }
 
+  function isAndroidApk() {
+    return typeof window.AndroidBridge === 'object' && window.AndroidBridge !== null;
+  }
+
   function isStandalone() {
-    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    return isAndroidApk() || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   }
 
   // Theme management
@@ -145,11 +158,14 @@
       root.removeAttribute('data-theme');
       icon.textContent = '◐';
     }
+    const darkPref = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = state.theme === 'dark' || (state.theme === 'auto' && darkPref);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      const darkPref = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const isDark = state.theme === 'dark' || (state.theme === 'auto' && darkPref);
       metaTheme.setAttribute('content', isDark ? '#0b1117' : '#0d9488');
+    }
+    if (isAndroidApk() && typeof window.AndroidBridge.setSystemTheme === 'function') {
+      try { window.AndroidBridge.setSystemTheme(isDark); } catch (_) {}
     }
   }
 
@@ -166,23 +182,38 @@
   // Persistence
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      const serialized = JSON.stringify({
         currency: state.currency,
         theme: state.theme,
         daily: state.daily,
         transactions: state.transactions,
+        agenda: state.agenda,
+        reminders: state.reminders,
         isDemo: state.isDemo,
         demoBannerDismissed: state.demoBannerDismissed,
         installBannerDismissed: state.installBannerDismissed
-      }));
+      });
+      localStorage.setItem(STORAGE_KEY, serialized);
+      if (isAndroidApk() && typeof window.AndroidBridge.saveBackup === 'function') {
+        try { window.AndroidBridge.saveBackup(serialized); } catch (_) {}
+      }
     } catch (_) {
       // Ignore storage failures
     }
+    queueReminderSync();
+    queueCloudSave();
   }
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      let raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw && isAndroidApk() && typeof window.AndroidBridge.loadBackup === 'function') {
+        const mirror = window.AndroidBridge.loadBackup();
+        if (mirror && mirror.trim().startsWith('{')) {
+          raw = mirror;
+          localStorage.setItem(STORAGE_KEY, mirror);
+        }
+      }
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
@@ -190,6 +221,8 @@
         if (['auto', 'light', 'dark'].includes(parsed.theme)) state.theme = parsed.theme;
         if (parsed.daily && typeof parsed.daily === 'object') state.daily = parsed.daily;
         if (Array.isArray(parsed.transactions)) state.transactions = parsed.transactions;
+        state.agenda = sanitizeAgenda(parsed.agenda);
+        state.reminders = sanitizeReminders(parsed.reminders);
         state.isDemo = Boolean(parsed.isDemo);
         state.demoBannerDismissed = Boolean(parsed.demoBannerDismissed);
         state.installBannerDismissed = Boolean(parsed.installBannerDismissed);
@@ -500,8 +533,133 @@
 
     renderCalendar(monthSum);
     renderWeeks(monthSum);
+    renderAgenda();
+    renderDailyBanner();
     renderTransactionsList();
     renderAnnual(yearSum);
+  }
+
+  // Agenda de próximos cobros / pagos
+  function sanitizeAgenda(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((a) => a && typeof a === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(a.date) && String(a.title || '').trim())
+      .map((a) => ({
+        id: String(a.id || uid()),
+        date: a.date,
+        title: String(a.title).trim(),
+        kind: a.kind === 'collect' ? 'collect' : 'pay',
+        amount: Number(a.amount) > 0 ? round2(a.amount) : null,
+        done: Boolean(a.done)
+      }));
+  }
+
+  // Se calcula en cada uso: la app puede quedar abierta de un día para otro
+  function currentDateKey() {
+    const now = new Date();
+    return toDateKey(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+
+  function daysUntil(dateKey) {
+    const toUtc = (key) => {
+      const { year, month, day } = parseDateKey(key);
+      return Date.UTC(year, month, day);
+    };
+    return Math.round((toUtc(dateKey) - toUtc(currentDateKey())) / 86400000);
+  }
+
+  function formatSlashDate(key) {
+    return key.split('-').reverse().join('/');
+  }
+
+  function getAgendaStatus(item) {
+    if (item.done) return { kind: 'done', label: 'Completado', cls: 'tint-success text-success' };
+    const days = daysUntil(item.date);
+    if (days < 0) return { kind: 'overdue', label: 'Fecha pasada', cls: 'tint-error text-error' };
+    if (days === 0) return { kind: 'today', label: 'Vence hoy', cls: 'tint-warning text-warning' };
+    if (days <= AGENDA_SOON_DAYS) {
+      return { kind: 'soon', label: `En ${days} ${days === 1 ? 'día' : 'días'}`, cls: 'tint-primary text-primary' };
+    }
+    return { kind: 'scheduled', label: 'Programado', cls: 'tint-muted text-muted' };
+  }
+
+  function renderAgenda() {
+    // Pendientes primero; cada grupo ordenado por fecha
+    const items = state.agenda.slice().sort((a, b) =>
+      Number(a.done) - Number(b.done) || a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+    const pending = items.filter((a) => !a.done);
+
+    document.getElementById('agendaPendingLabel').textContent =
+      items.length ? `${pending.length} ${pending.length === 1 ? 'pendiente' : 'pendientes'}` : '';
+
+    document.getElementById('agendaList').innerHTML = items.length === 0
+      ? '<div class="empty-box">Tu agenda está vacía. Agrega arriba tu próximo cobro o pago.</div>'
+      : items.map((a) => {
+        const st = getAgendaStatus(a);
+        const id = escapeHtml(a.id);
+        return `
+          <div class="agenda-item ${a.done ? 'is-done' : ''}">
+            <div class="agenda-info">
+              <div class="agenda-name">${escapeHtml(a.title)}</div>
+              <div class="agenda-meta tabular">
+                <span class="badge ${st.cls}">${st.label}</span>
+                <span>${a.kind === 'collect' ? 'Cobro' : 'Pago'} · ${formatSlashDate(a.date)}</span>
+                ${a.amount ? `<strong>${escapeHtml(fmtMoney(a.amount))}</strong>` : ''}
+              </div>
+            </div>
+            <div class="agenda-actions">
+              <button type="button" data-agenda-toggle="${id}" class="btn btn-subtle btn-sm">${a.done ? 'Marcar pendiente' : 'Marcar completado'}</button>
+              <button type="button" data-agenda-del="${id}" class="btn btn-subtle btn-sm text-error" aria-label="Eliminar ${escapeHtml(a.title)}">Eliminar</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+    renderAgendaBanner(pending);
+  }
+
+  function renderAgendaBanner(pending) {
+    const alerts = pending.filter((a) => getAgendaStatus(a).kind !== 'scheduled');
+    const overdue = alerts.filter((a) => getAgendaStatus(a).kind === 'overdue').length;
+    const soon = alerts.length - overdue;
+    const banner = document.getElementById('agendaBanner');
+    banner.className = `banner ${overdue ? 'banner-error' : 'banner-warning'} ${alerts.length ? '' : 'hidden'}`;
+    if (!alerts.length) return;
+
+    const parts = [];
+    if (overdue) parts.push(`${overdue} ${overdue === 1 ? 'vencido' : 'vencidos'}`);
+    if (soon) parts.push(`${soon} ${soon === 1 ? 'próximo' : 'próximos'} a vencer`);
+    document.getElementById('agendaBannerTitle').textContent = `Agenda: ${parts.join(' y ')}`;
+
+    const shown = alerts.slice(0, 3).map((a) => {
+      const amount = a.amount ? ` · ${fmtMoney(a.amount)}` : '';
+      return `<li>${escapeHtml(`${a.title}${amount} — ${getAgendaStatus(a).label} (${formatSlashDate(a.date)})`)}</li>`;
+    });
+    if (alerts.length > 3) shown.push(`<li class="text-muted">y ${alerts.length - 3} más</li>`);
+    document.getElementById('agendaBannerList').innerHTML = shown.join('');
+  }
+
+  function toggleAgendaItem(id) {
+    const item = state.agenda.find((a) => a.id === id);
+    if (!item) return;
+    item.done = !item.done;
+    saveState();
+    renderAgenda();
+    showToast(item.done ? 'Marcado como completado' : 'Marcado como pendiente');
+  }
+
+  function deleteAgendaItem(id) {
+    const item = state.agenda.find((a) => a.id === id);
+    if (!item) return;
+    state.agenda = state.agenda.filter((a) => a.id !== id);
+    saveState();
+    renderAgenda();
+    showToast('Eliminado de la agenda', 'Deshacer', () => {
+      state.agenda.push(item);
+      saveState();
+      renderAgenda();
+      showToast('Restaurado en la agenda');
+    }, 5000);
   }
 
   function renderCalendar(monthSum) {
@@ -826,6 +984,768 @@
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Recordatorios
+  // app.js decide QUÉ avisar y CUÁNDO (buildReminderPlan). Mostrarlo le toca a un
+  // solo motor: Android dentro del APK, o el service worker en el navegador.
+  // ---------------------------------------------------------------------------
+  const REMINDER_HORIZON_DAYS = 30;
+  const REMINDER_DAYS_BEFORE = 3;
+  const REMINDERS_CACHE = 'control-ingresos-recordatorios';
+  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  function sanitizeReminders(r) {
+    const src = r && typeof r === 'object' ? r : {};
+    return {
+      enabled: Boolean(src.enabled),
+      dailyTime: TIME_RE.test(src.dailyTime) ? src.dailyTime : '20:00',
+      agendaTime: TIME_RE.test(src.agendaTime) ? src.agendaTime : '09:00'
+    };
+  }
+
+  function hasIncomeOn(dateKey) {
+    if (state.isDemo) return false; // los datos de ejemplo no cuentan
+    return getDaySummary(dateKey).totalIncome > 0;
+  }
+
+  function timestampAt(dateKey, time) {
+    const { year, month, day } = parseDateKey(dateKey);
+    const [h, m] = time.split(':').map(Number);
+    return new Date(year, month, day, h, m).getTime();
+  }
+
+  // "Pago recibo Claro" -> "recibo Claro"
+  function reminderName(title) {
+    return title.replace(/^(pago|pagar|cobro|cobrar)\s+(de\s+|del\s+|a\s+)?/i, '').trim() || title;
+  }
+
+  function reminderBeforeText(item) {
+    const name = reminderName(item.title);
+    if (item.kind === 'collect') return `En ${REMINDER_DAYS_BEFORE} días tienes un cobro: ${name}`;
+    if (/^recibo\b/i.test(name)) return `En ${REMINDER_DAYS_BEFORE} días vence tu ${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+    return `En ${REMINDER_DAYS_BEFORE} días vence: ${name}`;
+  }
+
+  function reminderPendingText(items, kind) {
+    const names = items.map((a) => reminderName(a.title).replace(/^recibo\s+(de\s+|del\s+)?/i, '') || a.title).join(', ');
+    if (kind === 'collect') {
+      return items.length === 1 ? `Tienes un cobro pendiente: ${names}` : `Tienes ${items.length} cobros pendientes: ${names}`;
+    }
+    return items.length === 1 ? `Tienes una deuda pendiente: ${names}` : `Tienes ${items.length} deudas pendientes: ${names}`;
+  }
+
+  function buildReminderPlan() {
+    if (!state.reminders.enabled) return [];
+    const { dailyTime, agendaTime } = state.reminders;
+    const pending = state.agenda.filter((a) => !a.done);
+    const today = currentDateKey();
+    const plan = [];
+    const amountOf = (items) => {
+      const sum = round2(items.reduce((acc, a) => acc + (a.amount || 0), 0));
+      return sum > 0 ? `Monto estimado: ${fmtMoney(sum)}` : '';
+    };
+
+    for (let i = 0; i < REMINDER_HORIZON_DAYS; i++) {
+      const day = shiftDateKey(today, i);
+
+      if (!hasIncomeOn(day)) {
+        plan.push({ id: `daily:${day}`, at: timestampAt(day, dailyTime), title: '¿Ya añadiste tus ingresos hoy?', body: 'Toca para registrarlos.' });
+      }
+
+      const target = shiftDateKey(day, REMINDER_DAYS_BEFORE);
+      pending.filter((a) => a.date === target).forEach((a) => {
+        plan.push({ id: `soon:${a.id}:${day}`, at: timestampAt(day, agendaTime), title: reminderBeforeText(a), body: amountOf([a]) });
+      });
+
+      // Un solo aviso diario por tipo, aunque haya varios pendientes
+      ['pay', 'collect'].forEach((kind) => {
+        const due = pending.filter((a) => a.kind === kind && a.date <= day);
+        if (due.length) {
+          plan.push({ id: `${kind}:${day}`, at: timestampAt(day, agendaTime), title: reminderPendingText(due, kind), body: amountOf(due) });
+        }
+      });
+    }
+    return plan.sort((a, b) => a.at - b.at);
+  }
+
+  // Motor de avisos: 'apk', 'apk-old' (APK sin soporte), 'web' o 'none'
+  function reminderEngine() {
+    if (isAndroidApk()) return typeof window.AndroidBridge.syncReminders === 'function' ? 'apk' : 'apk-old';
+    return 'Notification' in window && 'serviceWorker' in navigator && 'caches' in window ? 'web' : 'none';
+  }
+
+  function notificationsAllowed() {
+    const engine = reminderEngine();
+    if (engine === 'apk') return Boolean(window.AndroidBridge.notificationsAllowed());
+    return engine === 'web' && Notification.permission === 'granted';
+  }
+
+  function queueReminderSync() {
+    clearTimeout(reminderSyncTimer);
+    reminderSyncTimer = setTimeout(() => { syncReminders().catch(() => {}); }, 300);
+  }
+
+  async function syncReminders() {
+    const engine = reminderEngine();
+    if (engine !== 'apk' && engine !== 'web') return;
+    const plan = JSON.stringify(notificationsAllowed() ? buildReminderPlan() : []);
+    if (engine === 'apk') {
+      window.AndroidBridge.syncReminders(plan);
+      return;
+    }
+    const cache = await caches.open(REMINDERS_CACHE);
+    await cache.put('./reminders-plan', new Response(plan));
+  }
+
+  async function checkWebReminders() {
+    if (reminderEngine() !== 'web' || !state.reminders.enabled) return;
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg && reg.active) reg.active.postMessage({ type: 'CHECK_REMINDERS' });
+  }
+
+  // Chrome en Android, solo con la PWA instalada: despierta la app cerrada cuando Chrome lo decide
+  async function updatePeriodicSync(enabled) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg || !('periodicSync' in reg)) return;
+      if (enabled) await reg.periodicSync.register('recordatorios', { minInterval: 6 * 60 * 60 * 1000 });
+      else await reg.periodicSync.unregister('recordatorios');
+    } catch (_) {
+      // Sin permiso o sin instalar: quedan los avisos con la app abierta
+    }
+  }
+
+  async function toggleReminders() {
+    if (state.reminders.enabled && notificationsAllowed()) {
+      setRemindersEnabled(false);
+      return;
+    }
+    const engine = reminderEngine();
+    if (engine === 'apk') {
+      if (notificationsAllowed()) setRemindersEnabled(true);
+      else window.AndroidBridge.requestNotifications(); // responde en __onNotificationPermission
+    } else if (engine === 'web') {
+      onNotificationPermission((await Notification.requestPermission()) === 'granted');
+    }
+  }
+
+  function onNotificationPermission(granted) {
+    if (granted) {
+      setRemindersEnabled(true);
+    } else if (reminderEngine() === 'apk') {
+      showToast('Permiso de avisos denegado', 'Abrir ajustes', () => window.AndroidBridge.openNotificationSettings(), 7000);
+    } else {
+      showToast('Permite los avisos en tu navegador');
+    }
+    renderReminders();
+  }
+
+  function setRemindersEnabled(enabled) {
+    state.reminders.enabled = enabled;
+    saveState();
+    renderReminders();
+    if (reminderEngine() === 'web') updatePeriodicSync(enabled);
+    showToast(enabled ? 'Recordatorios activados' : 'Recordatorios desactivados');
+  }
+
+  async function testReminder() {
+    const title = '¿Ya añadiste tus ingresos hoy?';
+    const body = 'Este es un aviso de prueba.';
+    if (reminderEngine() === 'apk') {
+      window.AndroidBridge.testReminder(title, body);
+      return;
+    }
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg && reg.active) reg.showNotification(title, { body, tag: 'test', icon: './icons/icon-192.png' });
+    else showToast('Recarga la app e inténtalo otra vez');
+  }
+
+  function renderReminders() {
+    const engine = reminderEngine();
+    const supported = engine === 'apk' || engine === 'web';
+    const on = supported && state.reminders.enabled && notificationsAllowed();
+    const btn = document.getElementById('reminderToggleBtn');
+    btn.classList.toggle('hidden', !supported);
+    btn.textContent = on ? 'Desactivar' : 'Activar';
+    btn.className = btn.className.replace(/btn-(primary|subtle)/, on ? 'btn-subtle' : 'btn-primary');
+    document.getElementById('reminderOptions').classList.toggle('hidden', !on);
+    document.getElementById('reminderDailyTime').value = state.reminders.dailyTime;
+    document.getElementById('reminderAgendaTime').value = state.reminders.agendaTime;
+
+    let text = 'Te avisa si falta registrar tus ingresos y cuando se acerca un pago o cobro.';
+    if (engine === 'apk-old') text = 'Este APK todavía no admite avisos. Necesitas una versión más nueva.';
+    else if (engine === 'none') text = 'Este navegador no admite avisos. En iPhone, primero añade la app a la pantalla de inicio.';
+    else if (on && engine === 'web') text = 'Activos. Con la app cerrada, el navegador puede retrasarlos o no mostrarlos.';
+    else if (on) text = 'Activos, incluso con la app cerrada.';
+    document.getElementById('reminderStatus').textContent = text;
+  }
+
+  function renderDailyBanner() {
+    const today = currentDateKey();
+    const show = !state.isDemo
+      && dailyBannerHiddenOn !== today
+      && Date.now() >= timestampAt(today, state.reminders.dailyTime)
+      && !hasIncomeOn(today);
+    document.getElementById('dailyBanner').classList.toggle('hidden', !show);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cuenta de Google (Firebase, el mismo proyecto que Mi Vehículo) y PIN (solo en el APK)
+  //   usuarios/{uid}/ingresos/datos    -> { modified, parts }
+  //   usuarios/{uid}/ingresos/parte_N  -> { text }
+  // Mi Vehículo usa usuarios/{uid}/registros: no se mezclan.
+  // ---------------------------------------------------------------------------
+  // Valores públicos por diseño: los datos se protegen con las reglas de Firestore
+  const FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyBnRphrj2hhgng6FxEKiVa8PAxRjvvnOcQ',
+    authDomain: 'mi-vehicul.firebaseapp.com',
+    projectId: 'mi-vehicul',
+    storageBucket: 'mi-vehicul.firebasestorage.app',
+    messagingSenderId: '446701803219'
+  };
+  const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
+  const CLOUD_PART_CHARS = 300000; // Firestore admite hasta 1 MB por documento
+  const CLOUD_KEY = 'control_ingresos_cloud_v1';
+  const WELCOME_KEY = 'control_ingresos_bienvenida_v1';
+  const PIN_LENGTH = 4;
+  const CLOUD_ERRORS = {
+    network: 'Sin conexión. Se guardará cuando vuelva internet.',
+    signin: 'Tu sesión venció. Vuelve a iniciar sesión.',
+    noaccount: 'No se encontró una cuenta de Google en este celular. Agrégala en los Ajustes de Android.',
+    popup: 'El navegador bloqueó la ventana de Google. Toca el botón otra vez.',
+    config: 'Falta registrar esta app en Firebase.',
+    file: 'La copia de Google no se pudo leer. No se modificó.',
+    error: 'Google no respondió bien. Inténtalo de nuevo.'
+  };
+
+  // modified: versión de Google ya sincronizada; hash: contenido local en ese momento
+  let cloud = { email: '', modified: '', hash: '', savedAt: 0 };
+  let cloudBusy = false;
+  let cloudPaused = false; // esperando que el usuario resuelva una diferencia
+  let cloudError = '';
+  let cloudSentHash = '';
+  let cloudTimer = null;
+  let cloudConflict = null;
+  let firebase = null;
+  let firebasePromise = null;
+  let googleTokenCallback = null;
+
+  let pinMode = null; // { step, title, onDone }
+  let pinDigits = '';
+  let pinWaitTimer = null;
+
+  function hasAccountSupport() {
+    return !isAndroidApk() || typeof window.AndroidBridge.googleSignIn === 'function';
+  }
+
+  function hasPinSupport() {
+    return isAndroidApk() && typeof window.AndroidBridge.pinEnabled === 'function';
+  }
+
+  function loadFirebase() {
+    if (firebasePromise) return firebasePromise;
+    firebasePromise = Promise.all([
+      import(`${FIREBASE_SDK}/firebase-app.js`),
+      import(`${FIREBASE_SDK}/firebase-auth.js`),
+      import(`${FIREBASE_SDK}/firebase-firestore.js`)
+    ]).then(async ([appSdk, authSdk, fs]) => {
+      const app = appSdk.initializeApp(FIREBASE_CONFIG);
+      const auth = isAndroidApk()
+        ? authSdk.initializeAuth(app, { persistence: authSdk.indexedDBLocalPersistence })
+        : authSdk.getAuth(app);
+      auth.languageCode = 'es';
+      await auth.authStateReady();
+      firebase = { auth, authSdk, fs, db: fs.getFirestore(app) };
+      return firebase;
+    }).catch(() => {
+      firebasePromise = null; // permite reintentar cuando vuelva la conexión
+      throw Object.assign(new Error('Firebase'), { cloud: 'network' });
+    });
+    return firebasePromise;
+  }
+
+  function cloudErrorCode(err) {
+    if (err && err.cloud) return err.cloud;
+    const code = String((err && err.code) || '');
+    if (/popup-closed|cancelled-popup/.test(code)) return 'cancel';
+    if (code === 'auth/popup-blocked') return 'popup';
+    if (/network-request-failed|unavailable|deadline-exceeded/.test(code)) return 'network';
+    if (/unauthorized-domain|operation-not-allowed|permission-denied|invalid-credential/.test(code)) return 'config';
+    if (/user-token-expired|user-disabled|unauthenticated/.test(code)) return 'signin';
+    return 'error';
+  }
+
+  // Ejecuta una operación y entrega siempre una respuesta a onCloudResult
+  async function runCloud(op, job) {
+    let timer;
+    try {
+      const limit = new Promise((_, reject) => {
+        if (op !== 'signIn') timer = setTimeout(() => reject({ cloud: 'network' }), 30000);
+      });
+      const result = await Promise.race([job(), limit]);
+      onCloudResult({ op, ok: true, ...result });
+    } catch (err) {
+      onCloudResult({ op, ok: false, error: cloudErrorCode(err) });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function requestGoogleToken() {
+    return new Promise((resolve, reject) => {
+      googleTokenCallback = (res) => (res.token ? resolve(res.token) : reject({ cloud: res.error }));
+      window.AndroidBridge.googleSignIn();
+    });
+  }
+
+  function cloudSignIn() {
+    runCloud('signIn', async () => {
+      const { auth, authSdk } = firebase || await loadFirebase();
+      if (isAndroidApk()) {
+        // Google no permite su ventana web dentro de una app: se usa el selector de Android
+        const token = await requestGoogleToken();
+        await authSdk.signInWithCredential(auth, authSdk.GoogleAuthProvider.credential(token));
+      } else {
+        const provider = new authSdk.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await authSdk.signInWithPopup(auth, provider);
+      }
+      return { email: auth.currentUser.email };
+    });
+  }
+
+  async function cloudFolder() {
+    const { auth, fs, db } = await loadFirebase();
+    const user = auth.currentUser;
+    if (!user || user.email !== cloud.email) throw { cloud: 'signin' };
+    const doc = (id) => fs.doc(db, 'usuarios', user.uid, 'ingresos', id);
+    return { fs, db, doc, all: fs.collection(db, 'usuarios', user.uid, 'ingresos') };
+  }
+
+  function cloudLoad() {
+    runCloud('load', async () => {
+      const { fs, all } = await cloudFolder();
+      const docs = {};
+      (await fs.getDocsFromServer(all)).forEach((d) => { docs[d.id] = d.data(); });
+      if (!docs.datos) return {};
+      let content = '';
+      for (let i = 0; i < docs.datos.parts; i++) content += docs[`parte_${i}`] ? docs[`parte_${i}`].text : '';
+      return { content, modified: docs.datos.modified };
+    });
+  }
+
+  // Guarda solo si la copia de la nube sigue siendo la que la app conocía
+  function cloudSave(json, expected) {
+    runCloud('save', async () => {
+      const { fs, db, doc } = await cloudFolder();
+      const parts = [];
+      for (let i = 0; i < json.length; i += CLOUD_PART_CHARS) parts.push(json.slice(i, i + CLOUD_PART_CHARS));
+      const modified = new Date().toISOString();
+      await fs.runTransaction(db, async (tx) => {
+        const current = await tx.get(doc('datos'));
+        if (current.exists() && current.data().modified !== expected) throw { cloud: 'conflict' };
+        parts.forEach((text, i) => tx.set(doc(`parte_${i}`), { text }));
+        const before = current.exists() ? current.data().parts : 0;
+        for (let i = parts.length; i < before; i++) tx.delete(doc(`parte_${i}`));
+        tx.set(doc('datos'), { modified, parts: parts.length });
+      });
+      return { modified };
+    });
+  }
+
+  function cloudData() {
+    return { currency: state.currency, daily: state.daily, transactions: state.transactions, agenda: state.agenda };
+  }
+
+  function cloudHash(data = cloudData()) {
+    const text = JSON.stringify(data);
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 2654435761);
+      h2 = Math.imul(h2 ^ c, 1597334677);
+    }
+    return `${text.length}-${(h1 >>> 0).toString(36)}-${(h2 >>> 0).toString(36)}`;
+  }
+
+  function isLocalEmpty() {
+    if (state.agenda.length) return false;
+    return state.isDemo || (!Object.keys(state.daily).length && !state.transactions.length);
+  }
+
+  function storeCloud() {
+    try { localStorage.setItem(CLOUD_KEY, JSON.stringify(cloud)); } catch (_) {}
+  }
+
+  function loadCloudState() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CLOUD_KEY));
+      if (saved && typeof saved.email === 'string') cloud = { ...cloud, ...saved };
+    } catch (_) {}
+  }
+
+  function markCloudSynced(modified) {
+    cloud.modified = modified;
+    cloud.hash = cloudHash();
+    cloud.savedAt = Date.now();
+    cloudError = '';
+    storeCloud();
+  }
+
+  function queueCloudSave() {
+    if (!cloud.email) return;
+    clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(cloudSaveNow, 3000);
+  }
+
+  function cloudSaveNow() {
+    if (!cloud.email || cloudBusy || cloudPaused) return;
+    if (state.isDemo || cloudHash() === cloud.hash) { renderAccount(); return; }
+    cloudBusy = true;
+    cloudSentHash = cloudHash();
+    cloudSave(buildBackupJson(), cloud.modified);
+    renderAccount();
+  }
+
+  function cloudLoadNow() {
+    if (!cloud.email || cloudBusy || cloudPaused) return;
+    cloudBusy = true;
+    cloudLoad();
+    renderAccount();
+  }
+
+  // Al abrir, al volver internet o con "Guardar ahora": primero se mira qué hay en Google
+  function cloudSync() {
+    if (cloudConflict) document.getElementById('conflictOverlay').classList.remove('hidden');
+    else { cloudPaused = false; cloudLoadNow(); }
+  }
+
+  function onCloudResult(res) {
+    cloudBusy = false;
+    if (!res.ok) {
+      if (res.error === 'conflict') { cloudLoadNow(); return; }
+      if (res.error !== 'cancel') {
+        cloudError = CLOUD_ERRORS[res.error] || CLOUD_ERRORS.error;
+        if (res.op === 'signIn') showToast(cloudError, '', null, 5000);
+      }
+      renderAccount();
+      return;
+    }
+
+    if (res.op === 'signIn') {
+      // Otra cuenta: lo sincronizado antes no vale para esta
+      if (res.email !== cloud.email) cloud = { email: res.email, modified: '', hash: '', savedAt: 0 };
+      cloudError = '';
+      storeCloud();
+      showToast(`Sesión iniciada: ${res.email}`);
+      if (!document.getElementById('welcomeOverlay').classList.contains('hidden')) showWelcomeStep(2);
+      cloudPaused = false;
+      cloudLoadNow();
+    } else if (res.op === 'save') {
+      cloud.modified = res.modified;
+      cloud.hash = cloudSentHash;
+      cloud.savedAt = Date.now();
+      cloudError = '';
+      storeCloud();
+      if (cloudHash() !== cloud.hash) queueCloudSave(); // hubo cambios mientras se guardaba
+    } else if (res.op === 'load') {
+      onCloudLoaded(res);
+    }
+    renderAccount();
+  }
+
+  function onCloudLoaded(res) {
+    cloudError = '';
+    if (!res.content) { // aún no hay copia en esta cuenta
+      cloud.modified = '';
+      cloud.hash = '';
+      cloudSaveNow();
+      return;
+    }
+    if (res.modified === cloud.modified) { // Google no cambió desde la última vez
+      cloudSaveNow();
+      return;
+    }
+    try {
+      const { currency, daily, transactions, agenda } = JSON.parse(res.content);
+      if (cloudHash({ currency, daily, transactions, agenda }) === cloudHash()) { // son iguales
+        markCloudSynced(res.modified);
+        return;
+      }
+    } catch (_) {
+      // useCloudCopy avisa si no se puede leer
+    }
+    const localUnchanged = cloud.hash ? cloudHash() === cloud.hash : isLocalEmpty();
+    if (localUnchanged) {
+      useCloudCopy(res);
+      return;
+    }
+    cloudPaused = true;
+    cloudConflict = res;
+    const when = new Date(res.modified);
+    document.getElementById('conflictText').textContent =
+      `La copia de Google es del ${when.toLocaleDateString('es-PE')} a las ${when.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })} y no coincide con los datos de este celular. La que no elijas se reemplaza.`;
+    document.getElementById('conflictOverlay').classList.remove('hidden');
+  }
+
+  function useCloudCopy(res) {
+    if (importBackupJsonText(res.content, 'Datos recuperados de tu cuenta de Google')) {
+      markCloudSynced(res.modified);
+    } else {
+      cloudPaused = true; // no sobrescribir una copia que no se entiende
+      cloudError = CLOUD_ERRORS.file;
+    }
+  }
+
+  function resolveConflict(choice) {
+    document.getElementById('conflictOverlay').classList.add('hidden');
+    const res = cloudConflict;
+    if (!res || choice === 'later') { renderAccount(); return; }
+    cloudConflict = null;
+    cloudPaused = false;
+    if (choice === 'google') {
+      useCloudCopy(res);
+    } else {
+      cloud.modified = res.modified;
+      cloud.hash = '';
+      state.isDemo = false;
+      cloudSaveNow();
+    }
+    renderAccount();
+  }
+
+  function cloudSignOut() {
+    openConfirm(
+      '¿Cerrar sesión de Google?',
+      'Tus datos siguen en este celular y en tu cuenta, pero los cambios nuevos ya no se guardarán en Google.',
+      () => {
+        clearTimeout(cloudTimer);
+        cloud = { email: '', modified: '', hash: '', savedAt: 0 };
+        cloudError = '';
+        cloudPaused = false;
+        cloudConflict = null;
+        storeCloud();
+        renderAccount();
+        loadFirebase().then(({ auth, authSdk }) => authSdk.signOut(auth)).catch(() => {});
+        if (isAndroidApk()) window.AndroidBridge.googleSignOut();
+        showToast('Sesión cerrada');
+      }
+    );
+  }
+
+  function renderAccount() {
+    if (!hasAccountSupport()) return;
+    const signedIn = Boolean(cloud.email);
+    let status = 'Guarda toda tu información en tu cuenta y recupérala si cambias de celular.';
+    if (signedIn) {
+      if (cloudConflict) status = 'Hay dos versiones de tus datos. Toca "Guardar ahora" para elegir.';
+      else if (cloudError) status = cloudError;
+      else if (cloudBusy) status = 'Sincronizando...';
+      else if (state.isDemo) status = 'Se guardará cuando registres tus propios datos.';
+      else if (cloudHash() !== cloud.hash) status = 'Cambios pendientes de guardar...';
+      else status = `Todo guardado (${new Date(cloud.savedAt).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}).`;
+    } else if (cloudError) {
+      status = cloudError;
+    }
+    document.getElementById('googleTitle').textContent = signedIn ? cloud.email : 'Cuenta de Google';
+    document.getElementById('googleStatus').textContent = status;
+    document.getElementById('googleSignInBtn').classList.toggle('hidden', signedIn && cloudError !== CLOUD_ERRORS.signin);
+    document.getElementById('googleSyncBtn').classList.toggle('hidden', !signedIn);
+    document.getElementById('googleSignOutBtn').classList.toggle('hidden', !signedIn);
+
+    if (!hasPinSupport()) return;
+    const pinOn = window.AndroidBridge.pinEnabled();
+    document.getElementById('pinStatus').textContent = pinOn
+      ? 'Activo. Se pide cada vez que abres la app.'
+      : 'Pide 4 números para abrir la app.';
+    document.getElementById('pinCreateBtn').classList.toggle('hidden', pinOn);
+    document.getElementById('pinChangeBtn').classList.toggle('hidden', !pinOn);
+    document.getElementById('pinRemoveBtn').classList.toggle('hidden', !pinOn);
+  }
+
+  // --- PIN ---
+  function openPin(mode) {
+    pinMode = mode;
+    pinDigits = '';
+    document.getElementById('pinTitle').textContent = mode.title;
+    document.getElementById('pinError').textContent = '';
+    document.getElementById('pinForgotBtn').classList.toggle('hidden', !mode.lock);
+    document.getElementById('pinCancelBtn').classList.toggle('hidden', Boolean(mode.lock));
+    document.getElementById('pinOverlay').classList.remove('hidden');
+    renderPinDots();
+  }
+
+  function closePin() {
+    clearInterval(pinWaitTimer);
+    pinWaitTimer = null;
+    pinMode = null;
+    pinDigits = '';
+    document.getElementById('pinOverlay').classList.add('hidden');
+    document.documentElement.classList.remove('locked');
+  }
+
+  function lockApp() {
+    if (!hasPinSupport() || !window.AndroidBridge.pinEnabled()) return;
+    if (document.activeElement) document.activeElement.blur();
+    document.documentElement.classList.add('locked');
+    openPin({ lock: true, title: 'Ingresa tu PIN', onDone: (pin) => { if (checkPin(pin)) { closePin(); maybeWelcome(); } } });
+  }
+
+  function renderPinDots() {
+    document.querySelectorAll('#pinDots span').forEach((dot, i) => dot.classList.toggle('is-on', i < pinDigits.length));
+    document.getElementById('pinDots').setAttribute('aria-label', `${pinDigits.length} de ${PIN_LENGTH} números`);
+  }
+
+  function pressPin(key) {
+    if (!pinMode || pinWaitTimer) return;
+    if (key === 'del') pinDigits = pinDigits.slice(0, -1);
+    else if (pinDigits.length < PIN_LENGTH) pinDigits += key;
+    document.getElementById('pinError').textContent = '';
+    renderPinDots();
+    if (pinDigits.length === PIN_LENGTH) {
+      const pin = pinDigits;
+      const mode = pinMode;
+      setTimeout(() => { // deja ver el último punto
+        if (pinMode !== mode || pinDigits !== pin) return;
+        pinDigits = '';
+        renderPinDots();
+        mode.onDone(pin);
+      }, 120);
+    }
+  }
+
+  // checkPin de Android: 0 = correcto, -1 = incorrecto, >0 = segundos de espera
+  function checkPin(pin) {
+    const result = window.AndroidBridge.pinCheck(pin);
+    if (result === 0) return true;
+    if (result < 0) {
+      document.getElementById('pinError').textContent = 'PIN incorrecto';
+      return false;
+    }
+    let left = result;
+    const tick = () => {
+      if (left <= 0) {
+        clearInterval(pinWaitTimer);
+        pinWaitTimer = null;
+        document.getElementById('pinError').textContent = '';
+        return;
+      }
+      document.getElementById('pinError').textContent = `Demasiados intentos. Espera ${left} s.`;
+      left--;
+    };
+    clearInterval(pinWaitTimer);
+    pinWaitTimer = setInterval(tick, 1000);
+    tick();
+    return false;
+  }
+
+  function createPin(currentPin, onSaved) {
+    openPin({
+      title: 'Crea un PIN de 4 números',
+      onDone: (first) => openPin({
+        title: 'Repite el PIN',
+        onDone: (second) => {
+          if (first !== second) {
+            createPin(currentPin, onSaved);
+            document.getElementById('pinError').textContent = 'No coinciden. Empieza de nuevo.';
+            return;
+          }
+          const saved = window.AndroidBridge.pinSet(currentPin, second);
+          closePin();
+          renderAccount();
+          showToast(saved ? 'PIN guardado' : 'No se pudo guardar el PIN');
+          if (saved && onSaved) onSaved();
+        }
+      })
+    });
+  }
+
+  function askCurrentPin(onOk) {
+    openPin({ title: 'Ingresa tu PIN actual', onDone: (pin) => { if (checkPin(pin)) onOk(pin); } });
+  }
+
+  function onPinForgot(result) {
+    if (result === 'ok') {
+      closePin();
+      renderAccount();
+      showToast('PIN eliminado. Crea uno nuevo.', 'Crear PIN', () => createPin('', null), 8000);
+    } else if (result === 'unavailable') {
+      document.getElementById('pinError').textContent = 'Tu celular no tiene bloqueo de pantalla, así que no se puede comprobar que eres tú.';
+    }
+  }
+
+  // --- Primera vez: Google y luego PIN ---
+  function showWelcomeStep(step) {
+    document.getElementById('welcomeStep1').classList.toggle('hidden', step !== 1);
+    document.getElementById('welcomeStep2').classList.toggle('hidden', step !== 2);
+    document.getElementById('welcomeOverlay').classList.remove('hidden');
+    if (step === 2 && window.AndroidBridge.pinEnabled()) finishWelcome();
+  }
+
+  function finishWelcome() {
+    document.getElementById('welcomeOverlay').classList.add('hidden');
+    try { localStorage.setItem(WELCOME_KEY, '1'); } catch (_) {}
+  }
+
+  function maybeWelcome() {
+    let seen = false;
+    try { seen = Boolean(localStorage.getItem(WELCOME_KEY)); } catch (_) {}
+    if (!seen) showWelcomeStep(cloud.email ? 2 : 1);
+  }
+
+  function initAccount() {
+    if (!hasAccountSupport()) return;
+    const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
+    const signIn = () => {
+      if (cloudBusy) return;
+      cloudBusy = true;
+      cloudSignIn();
+      renderAccount();
+    };
+    loadCloudState();
+    document.getElementById('sec-cuenta').classList.remove('hidden');
+    on('googleSignInBtn', signIn);
+    on('googleSyncBtn', cloudSync);
+    on('googleSignOutBtn', cloudSignOut);
+    on('conflictGoogleBtn', () => resolveConflict('google'));
+    on('conflictLocalBtn', () => resolveConflict('local'));
+    on('conflictLaterBtn', () => resolveConflict('later'));
+    on('pinCreateBtn', () => createPin('', null));
+    on('pinChangeBtn', () => askCurrentPin((pin) => createPin(pin, null)));
+    on('pinRemoveBtn', () => askCurrentPin((pin) => {
+      window.AndroidBridge.pinRemove(pin);
+      closePin();
+      renderAccount();
+      showToast('PIN eliminado');
+    }));
+    on('pinCancelBtn', closePin);
+    on('pinForgotBtn', () => window.AndroidBridge.pinForgot());
+    on('welcomeGoogleBtn', signIn);
+    on('welcomeSkipGoogleBtn', () => showWelcomeStep(2));
+    on('welcomePinBtn', () => createPin('', finishWelcome));
+    on('welcomeSkipPinBtn', finishWelcome);
+    document.getElementById('pinPad').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pin]');
+      if (btn) pressPin(btn.dataset.pin);
+    });
+    window.addEventListener('online', () => { loadFirebase().catch(() => {}); if (cloudError || cloudHash() !== cloud.hash) cloudLoadNow(); });
+
+    window.__onGoogleToken = (res) => { if (googleTokenCallback) googleTokenCallback(res); };
+    window.__onPinForgot = onPinForgot;
+    window.__androidLock = lockApp;
+
+    renderAccount();
+    document.getElementById('pinRow').classList.toggle('hidden', !hasPinSupport());
+    if (hasPinSupport()) {
+      if (window.AndroidBridge.pinEnabled()) lockApp();
+      else maybeWelcome();
+    }
+    // Cargar antes del toque: el navegador bloquea la ventana de Google si se abre tarde
+    loadFirebase().catch(() => {});
+    cloudLoadNow();
+  }
+
   // Navigation
   function selectMonth(monthIdx, scrollToCal = false) {
     state.viewMonth = monthIdx;
@@ -990,6 +1910,10 @@
 
   // Export / Import
   function downloadFile(filename, content, mime) {
+    if (isAndroidApk() && typeof window.AndroidBridge.saveFile === 'function') {
+      window.AndroidBridge.saveFile(filename, content, mime);
+      return;
+    }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1023,15 +1947,44 @@
     showToast('CSV exportado');
   }
 
-  function exportJson() {
-    const payload = JSON.stringify({
+  function importBackupJsonText(text, okMessage) {
+    try {
+      const data = JSON.parse(String(text));
+      if (!data || typeof data !== 'object' || typeof data.daily !== 'object' || !Array.isArray(data.transactions)) {
+        throw new Error('Inválido');
+      }
+      if (typeof data.currency === 'string') state.currency = data.currency;
+      if (['auto', 'light', 'dark'].includes(data.theme)) state.theme = data.theme;
+      state.daily = data.daily;
+      state.transactions = data.transactions;
+      // Los respaldos antiguos no traen agenda: en ese caso se conserva la actual
+      if (Array.isArray(data.agenda)) state.agenda = sanitizeAgenda(data.agenda);
+      state.isDemo = false;
+      applyTheme();
+      saveState();
+      renderAll();
+      showToast(okMessage);
+      return true;
+    } catch (_) {
+      showToast('El archivo JSON no es válido');
+      return false;
+    }
+  }
+
+  function buildBackupJson() {
+    return JSON.stringify({
       version: 1,
       exportedAt: new Date().toISOString(),
       currency: state.currency,
       theme: state.theme,
       daily: state.daily,
-      transactions: state.transactions
+      transactions: state.transactions,
+      agenda: state.agenda
     }, null, 2);
+  }
+
+  function exportJson() {
+    const payload = buildBackupJson();
     downloadFile(`respaldo-ingresos-${TODAY_KEY}.json`, payload, 'application/json');
     showToast('Respaldo JSON guardado');
   }
@@ -1054,7 +2007,7 @@
 
   // Service Worker registration
   function registerServiceWorker() {
-    if (!('serviceWorker' in navigator)) return;
+    if (isAndroidApk() || !('serviceWorker' in navigator)) return;
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('./sw.js').then((reg) => {
         swRegistration = reg;
@@ -1177,23 +2130,7 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        try {
-          const data = JSON.parse(String(reader.result));
-          if (!data || typeof data !== 'object' || typeof data.daily !== 'object' || !Array.isArray(data.transactions)) {
-            throw new Error('Inválido');
-          }
-          if (typeof data.currency === 'string') state.currency = data.currency;
-          if (['auto', 'light', 'dark'].includes(data.theme)) state.theme = data.theme;
-          state.daily = data.daily;
-          state.transactions = data.transactions;
-          state.isDemo = false;
-          applyTheme();
-          saveState();
-          renderAll();
-          showToast('Respaldo importado');
-        } catch (_) {
-          showToast('El archivo JSON no es válido');
-        }
+        importBackupJsonText(reader.result, 'Respaldo importado');
       };
       reader.readAsText(file);
       e.target.value = '';
@@ -1214,13 +2151,15 @@
       );
     });
 
-    const clearAction = () => {
+    // La agenda nunca trae datos de ejemplo, así que "Empezar en blanco" la conserva
+    const clearAction = (includeAgenda) => {
       openConfirm(
         '¿Limpiar todos los datos?',
-        'Se borrarán todos los ingresos diarios, extras (+) y gastos (−) guardados. Haz un respaldo JSON antes si lo necesitas.',
+        `Se borrarán todos los ingresos diarios, extras (+) y gastos (−) guardados${includeAgenda ? ', además de tu agenda' : '. Tu agenda se conserva'}.${cloud.email ? ' También se borrarán de tu cuenta de Google.' : ''} Haz un respaldo JSON antes si lo necesitas.`,
         () => {
           state.daily = {};
           state.transactions = [];
+          if (includeAgenda) state.agenda = [];
           state.isDemo = false;
           state.demoBannerDismissed = true;
           resetTxForm();
@@ -1231,8 +2170,8 @@
       );
     };
 
-    document.getElementById('clearAllBtn').addEventListener('click', () => { menu.classList.add('hidden'); clearAction(); });
-    document.getElementById('bannerClearBtn').addEventListener('click', clearAction);
+    document.getElementById('clearAllBtn').addEventListener('click', () => { menu.classList.add('hidden'); clearAction(true); });
+    document.getElementById('bannerClearBtn').addEventListener('click', () => clearAction(false));
     document.getElementById('bannerDismissBtn').addEventListener('click', () => {
       state.demoBannerDismissed = true;
       saveState();
@@ -1287,6 +2226,76 @@
       saveState();
       renderAll();
     });
+
+    // Agenda
+    document.getElementById('agendaForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const dateEl = document.getElementById('agendaDate');
+      const titleEl = document.getElementById('agendaTitle');
+      const amountEl = document.getElementById('agendaAmount');
+      const errEl = document.getElementById('agendaFormError');
+      const title = titleEl.value.trim();
+      const hasAmount = amountEl.value.trim() !== '';
+      const amount = hasAmount ? parseAmount(amountEl.value) : null;
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateEl.value)) { errEl.textContent = 'Selecciona una fecha válida.'; return; }
+      if (!title) { errEl.textContent = 'Escribe el concepto.'; return; }
+      if (hasAmount && !(amount > 0)) { errEl.textContent = 'El monto debe ser mayor a 0, o déjalo vacío.'; return; }
+      errEl.textContent = '';
+
+      state.agenda.push({ id: uid(), date: dateEl.value, title, kind: agendaKind, amount, done: false });
+      titleEl.value = '';
+      amountEl.value = '';
+      saveState();
+      renderAgenda();
+      showToast('Agregado a la agenda');
+    });
+    document.getElementById('agendaList').addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.agendaToggle) toggleAgendaItem(btn.dataset.agendaToggle);
+      else if (btn.dataset.agendaDel) deleteAgendaItem(btn.dataset.agendaDel);
+    });
+    document.getElementById('agendaBannerBtn').addEventListener('click', () => {
+      document.getElementById('sec-agenda').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    const kindPayBtn = document.getElementById('agendaKindPay');
+    const kindCollectBtn = document.getElementById('agendaKindCollect');
+    const setAgendaKind = (kind) => {
+      agendaKind = kind;
+      updateTypeToggleUI(kind === 'collect' ? 'income' : 'expense', kindCollectBtn, kindPayBtn);
+    };
+    kindPayBtn.addEventListener('click', () => setAgendaKind('pay'));
+    kindCollectBtn.addEventListener('click', () => setAgendaKind('collect'));
+    setAgendaKind('pay');
+
+    // Recordatorios
+    document.getElementById('reminderToggleBtn').addEventListener('click', toggleReminders);
+    document.getElementById('reminderTestBtn').addEventListener('click', testReminder);
+    [['reminderDailyTime', 'dailyTime'], ['reminderAgendaTime', 'agendaTime']].forEach(([elId, key]) => {
+      document.getElementById(elId).addEventListener('change', (e) => {
+        if (!TIME_RE.test(e.target.value)) { renderReminders(); return; }
+        state.reminders[key] = e.target.value;
+        saveState();
+        renderDailyBanner();
+      });
+    });
+    document.getElementById('dailyBannerAddBtn').addEventListener('click', () => openDayModal(currentDateKey()));
+    document.getElementById('dailyBannerHideBtn').addEventListener('click', () => {
+      dailyBannerHiddenOn = currentDateKey();
+      renderDailyBanner();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      renderAgenda();
+      renderDailyBanner();
+      renderReminders();
+      queueReminderSync();
+    });
+    setInterval(() => {
+      if (document.hidden) checkWebReminders();
+      else renderDailyBanner();
+    }, 60000);
 
     // Filters
     document.getElementById('txScopeFilter').addEventListener('change', renderTransactionsList);
@@ -1397,11 +2406,43 @@
     });
   }
 
+  // Native Android bridge callbacks
+  window.__onNotificationPermission = onNotificationPermission;
+  window.__onAndroidBackupLoaded = function (text) {
+    importBackupJsonText(text, 'Respaldo restaurado desde Google Drive');
+  };
+  window.__androidToast = function (msg) {
+    if (msg) showToast(msg);
+  };
+  window.__androidBack = function () {
+    if (pinMode) {
+      if (pinMode.lock) return false; // bloqueada: atrás sale de la app
+      closePin();
+      return true;
+    }
+    if (!document.getElementById('conflictOverlay').classList.contains('hidden')) { resolveConflict('later'); return true; }
+    if (!document.getElementById('welcomeOverlay').classList.contains('hidden')) { finishWelcome(); return true; }
+    const confirmOv = document.getElementById('confirmOverlay');
+    if (!confirmOv.classList.contains('hidden')) { closeConfirm(); return true; }
+    const iosOv = document.getElementById('iosModalOverlay');
+    if (!iosOv.classList.contains('hidden')) { iosOv.classList.add('hidden'); return true; }
+    const dayOv = document.getElementById('dayModalOverlay');
+    if (!dayOv.classList.contains('hidden')) { closeDayModal(); return true; }
+    const menu = document.getElementById('dataMenu');
+    if (!menu.classList.contains('hidden')) {
+      menu.classList.add('hidden');
+      document.getElementById('dataMenuBtn').setAttribute('aria-expanded', 'false');
+      return true;
+    }
+    return false;
+  };
+
   // Init
   initMonthSelect();
   if (!loadState()) buildDemoData();
   applyTheme();
   document.getElementById('txDate').value = TODAY_KEY;
+  document.getElementById('agendaDate').value = TODAY_KEY;
   updateTypeToggleUI(txType, document.getElementById('txTypeIncome'), document.getElementById('txTypeExpense'));
   populateCategorySelect(document.getElementById('txCat'), txType);
   updateTypeToggleUI(modalTxType, document.getElementById('modalTxIncomeBtn'), document.getElementById('modalTxExpenseBtn'));
@@ -1411,5 +2452,26 @@
   updateOfflineBanner();
   updateInstallUI();
   renderAll();
+  if (isAndroidApk()) {
+    const bar = document.getElementById('androidBackupBar');
+    if (bar && !hasAccountSupport()) bar.classList.remove('hidden');
+    document.getElementById('exportJsonBtn').textContent = 'Guardar en Google Drive / archivo';
+    document.getElementById('nativeImportBtn').classList.remove('hidden');
+    document.getElementById('webImportLabel').classList.add('hidden');
+    document.getElementById('footerText').textContent = 'Tus datos se guardan en este celular y funcionan sin internet. Inicia sesión con Google para guardarlos también en tu cuenta.';
+    const quickBtn = document.getElementById('quickDriveSaveBtn');
+    if (quickBtn) quickBtn.addEventListener('click', exportJson);
+    const nativeImp = document.getElementById('nativeImportBtn');
+    if (nativeImp) {
+      nativeImp.addEventListener('click', () => {
+        document.getElementById('dataMenu').classList.add('hidden');
+        document.getElementById('dataMenuBtn').setAttribute('aria-expanded', 'false');
+        window.AndroidBridge.openBackupFile();
+      });
+    }
+  }
+  renderReminders();
+  initAccount();
   registerServiceWorker();
+  queueReminderSync();
 })();

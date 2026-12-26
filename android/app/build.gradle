@@ -1,0 +1,61 @@
+plugins { id 'com.android.application' }
+
+// La web vive en la raíz del repositorio: el APK usa exactamente los mismos archivos
+def webAssets = layout.buildDirectory.dir('generated/webAssets')
+def copyWeb = tasks.register('copyWeb', Sync) {
+    from(rootDir.parentFile) { include 'index.html', 'app.js', 'styles.css', 'icons/**' }
+    into webAssets.map { it.dir('www') }
+}
+
+// GitHub numera cada compilación, para que siempre se instale encima de la anterior
+def build = (System.getenv('BUILD_NUMBER') ?: '1').toInteger()
+def keystorePath = System.getenv('KEYSTORE_PATH')
+
+android {
+    namespace 'pe.misingresos.app'
+    compileSdk 35
+
+    defaultConfig {
+        // Distinto del APK 1.0.0 (pe.misingresos.app), firmado con otra clave: así conviven
+        applicationId 'pe.misingresos.app.v2'
+        minSdk 24
+        targetSdk 35
+        versionCode 1 + build
+        versionName "1.1.${build}"
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'misingresos'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystorePath) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets.main.assets.srcDir webAssets
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.credentials:credentials:1.5.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.5.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}
+
+tasks.named('preBuild') { dependsOn copyWeb }

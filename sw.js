@@ -1,4 +1,6 @@
-const CACHE_NAME = 'control-ingresos-v1';
+const CACHE_NAME = 'control-ingresos-v2';
+// Plan de recordatorios escrito por app.js; sobrevive a los cambios de versión
+const REMINDERS_CACHE = 'control-ingresos-recordatorios';
 const APP_SHELL = [
   './',
   './index.html',
@@ -25,7 +27,7 @@ self.addEventListener('activate', (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && key !== REMINDERS_CACHE)
           .map((key) => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -73,5 +75,52 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+  } else if (event.data && event.data.type === 'CHECK_REMINDERS') {
+    event.waitUntil(checkReminders());
   }
+});
+
+// --- Recordatorios (solo navegador / PWA; dentro del APK no hay service worker) ---
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'recordatorios') event.waitUntil(checkReminders());
+});
+
+let reminderQueue = Promise.resolve();
+function checkReminders() {
+  // En cola, para que dos llamadas simultáneas no muestren el mismo aviso dos veces
+  reminderQueue = reminderQueue.then(showDueReminders).catch(() => {});
+  return reminderQueue;
+}
+
+async function showDueReminders() {
+  if (!self.Notification || Notification.permission !== 'granted') return;
+  const cache = await caches.open(REMINDERS_CACHE);
+  const read = async (key) => {
+    const res = await cache.match(key);
+    return res ? res.json() : [];
+  };
+  const plan = await read('./reminders-plan');
+  const shown = await read('./reminders-shown');
+  const now = Date.now();
+  const today = new Date().toDateString();
+
+  const due = plan.filter((r) =>
+    r.at <= now && new Date(r.at).toDateString() === today && !shown.includes(r.id));
+  for (const r of due) {
+    await self.registration.showNotification(r.title, {
+      body: r.body,
+      tag: r.id,
+      icon: './icons/icon-192.png'
+    });
+    shown.push(r.id);
+  }
+  if (due.length) await cache.put('./reminders-shown', new Response(JSON.stringify(shown.slice(-100))));
+}
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then((wins) =>
+      wins.length ? wins[0].focus() : self.clients.openWindow('./'))
+  );
 });

@@ -1,6 +1,6 @@
 # Control de Ingresos — PWA Instalable
 
-Aplicación web progresiva (PWA) **100 % autocontenida y offline** para registrar ingresos diarios en calendario, ver sumas semanales del mes, meses del año, ingreso anual y movimientos `+` / `−`.
+Aplicación web progresiva (PWA) **100 % autocontenida y offline** para registrar ingresos diarios en calendario, ver sumas semanales del mes, meses del año, ingreso anual y movimientos `+` / `−`. Incluye una agenda de próximos cobros / pagos con avisos de vencimiento.
 
 ## Archivos incluidos
 
@@ -35,6 +35,14 @@ python3 -m http.server 8080
 ```
 
 Luego abre `http://localhost:8080` (`localhost` también permite probar el Service Worker y la instalación).
+
+## Recordatorios
+
+- **Ingresos del día** (20:00): solo si ese día no registraste ingresos.
+- **Agenda, 3 días antes** (09:00): "En 3 días vence tu recibo Claro".
+- **Agenda, desde el día de vencimiento y cada día hasta completarlo** (09:00): "Tienes una deuda pendiente: Claro".
+
+En el navegador, con la app cerrada, los avisos **no están garantizados**. En el APK los programa Android; ver [`android/README.md`](android/README.md).
 
 ## Respaldo de datos
 
