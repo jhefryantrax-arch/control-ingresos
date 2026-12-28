@@ -15,13 +15,12 @@
   --error: #dc2626;
   --warning: #d97706;
 
-  /* Un color por bloque; el calendario usa --primary */
-  --c-semanas: #1e3a8a; --c-semanas-card: #eaeef7; --c-semanas-btn: #1e3a8a;
-  --c-agenda: #4c1d95; --c-agenda-card: #efeaf7; --c-agenda-btn: #4c1d95;
-  --c-movs: #8a3410; --c-movs-card: #f7eee9; --c-movs-btn: #8a3410;
-  --c-anual: #7f1d3f; --c-anual-card: #f6eaef; --c-anual-btn: #7f1d3f;
-  --c-cuenta: #334155; --c-cuenta-card: #edeff2; --c-cuenta-btn: #334155;
-
+  /* Color de cada bloque para textos e íconos; el calendario usa --primary */
+  --c-semanas: #1d4ed8;
+  --c-agenda: #7e22ce;
+  --c-movs: #c2410c;
+  --c-anual: #9f1239;
+  --c-cuenta: #475569;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.12);
   --shadow-lg: 0 18px 48px rgba(15, 23, 42, 0.2);
@@ -31,11 +30,8 @@
   --radius-lg: 16px;
   --bottom-nav-h: 64px;
 
-  /* Copias sin teñir, para mezclar el color de cada bloque */
-  --tint: 8%;
+  /* Fondo de los recuadros que van dentro de los bloques de color */
   --tile-base: var(--card);
-  --card-base: var(--card);
-  --border-base: var(--border);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -55,13 +51,12 @@
     --success: #34d399;
     --error: #f87171;
     --warning: #fbbf24;
-    --tint: 11%;
-    --c-semanas: #7ba3e6; --c-semanas-card: #101e38; --c-semanas-btn: #264a8a;
-    --c-agenda: #a78fdc; --c-agenda-card: #1e1636; --c-agenda-btn: #50378f;
-    --c-movs: #d9925c; --c-movs-card: #2b1a0e; --c-movs-btn: #87450f;
-    --c-anual: #d5819b; --c-anual-card: #2d121d; --c-anual-btn: #7d2743;
-    --c-cuenta: #a9b4c2; --c-cuenta-card: #1d2229; --c-cuenta-btn: #414c5a;
     --tile-base: var(--bg);
+    --c-semanas: #7db0ff;
+    --c-agenda: #c4a5ff;
+    --c-movs: #fdab6b;
+    --c-anual: #f58ba8;
+    --c-cuenta: #cbd5e1;
 
 
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
@@ -86,13 +81,12 @@
   --success: #34d399;
   --error: #f87171;
   --warning: #fbbf24;
-  --tint: 11%;
-  --c-semanas: #7ba3e6; --c-semanas-card: #101e38; --c-semanas-btn: #264a8a;
-  --c-agenda: #a78fdc; --c-agenda-card: #1e1636; --c-agenda-btn: #50378f;
-  --c-movs: #d9925c; --c-movs-card: #2b1a0e; --c-movs-btn: #87450f;
-  --c-anual: #d5819b; --c-anual-card: #2d121d; --c-anual-btn: #7d2743;
-  --c-cuenta: #a9b4c2; --c-cuenta-card: #1d2229; --c-cuenta-btn: #414c5a;
   --tile-base: var(--bg);
+  --c-semanas: #7db0ff;
+  --c-agenda: #c4a5ff;
+  --c-movs: #fdab6b;
+  --c-anual: #f58ba8;
+  --c-cuenta: #cbd5e1;
 
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
@@ -489,33 +483,42 @@ h1, h2, h3, h4, p {
   margin-top: 2px;
 }
 
-#sec-semanas { --block-card: var(--c-semanas-card); --block-btn: var(--c-semanas-btn); }
-#sec-agenda { --block-card: var(--c-agenda-card); --block-btn: var(--c-agenda-btn); }
-#sec-movimientos { --block-card: var(--c-movs-card); --block-btn: var(--c-movs-btn); }
-#sec-anual { --block-card: var(--c-anual-card); --block-btn: var(--c-anual-btn); }
-#sec-cuenta { --block-card: var(--c-cuenta-card); --block-btn: var(--c-cuenta-btn); }
-/* Color propio de cada bloque y de su botón en el menú inferior */
-#sec-semanas, [data-nav="sec-semanas"] { --primary: var(--c-semanas); }
-#sec-agenda, [data-nav="sec-agenda"], #agendaBanner { --primary: var(--c-agenda); }
-#sec-movimientos, [data-nav="sec-movimientos"] { --primary: var(--c-movs); }
-#sec-anual, [data-nav="sec-anual"], .kpi-card.kpi-year { --primary: var(--c-anual); }
-#sec-cuenta { --primary: var(--c-cuenta); }
-.kpi-card.kpi-income { --primary: var(--success); }
-.kpi-card.kpi-expense { --primary: var(--error); }
+/* Bloques de color fuerte: --block pinta el fondo; --primary es su tono para textos */
+#sec-semanas, [data-nav="sec-semanas"] { --block: #1d4ed8; --primary: var(--c-semanas); }
+#sec-agenda, [data-nav="sec-agenda"] { --block: #7e22ce; --primary: var(--c-agenda); }
+#sec-movimientos, [data-nav="sec-movimientos"] { --block: #c2410c; --primary: var(--c-movs); }
+#sec-anual, [data-nav="sec-anual"] { --block: #9f1239; --primary: var(--c-anual); }
+#sec-cuenta { --block: #475569; --primary: var(--c-cuenta); }
+.kpi-card { --block: #0f766e; }
+.kpi-card.kpi-income { --block: #15803d; }
+.kpi-card.kpi-expense { --block: #b91c1c; }
+.kpi-card.kpi-year { --block: #9f1239; }
 
-#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta, .kpi-card {
-  --card: var(--block-card, color-mix(in srgb, var(--primary) var(--tint), var(--card-base)));
-  --bg: color-mix(in srgb, var(--primary) 4%, var(--tile-base));
-  --border: color-mix(in srgb, var(--primary) 26%, var(--border-base));
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta), .kpi-grid .kpi-card { background: var(--block); border-color: var(--block); }
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta) { --bg: var(--tile-base); --primary-fg: #ffffff; }
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta) .btn-primary { background: var(--block); }
+
+/* Lo que va directo sobre el color se escribe en blanco */
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta) > .card-head :is(.card-title, .toast-action, #agendaPendingLabel),
+.kpi-card :is(.kpi-value, .kpi-label, .kpi-sub) { color: #ffffff; }
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta) > .card-head .card-sub { color: rgba(255, 255, 255, 0.9); }
+
+/* El resto va en recuadros, para que los verdes y rojos se lean bien */
+:is(#sec-semanas, #sec-agenda, #sec-movimientos, #sec-anual, #sec-cuenta) :is(.weeks-footer, .reminder-box, .filters-bar, .empty-box, .account-row, .chart-head, .chart-wrap) {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
 }
-
-#sec-semanas .card-title, #sec-agenda .card-title, #sec-movimientos .card-title,
-#sec-anual .card-title, #sec-cuenta .card-title { color: var(--primary); }
-
-#sec-semanas .btn-primary, #sec-agenda .btn-primary, #sec-movimientos .btn-primary,
-#sec-anual .btn-primary, #sec-cuenta .btn-primary { background: var(--block-btn); color: #ffffff; }
+#sec-movimientos .table-wrap { background: var(--bg); }
+#sec-movimientos .subtotal-strip { background: var(--bg); }
+#sec-cuenta .account-row + .account-row { margin-top: 10px; }
+#sec-anual .chart-head { margin-bottom: 0; border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
+#sec-anual .chart-wrap { border-top: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); margin-bottom: 14px; }
 
 .bnav-item svg { color: var(--primary); }
+.bnav-item[data-nav]:not([data-nav="sec-calendario"]):is(.is-active, :hover) { background: var(--block); color: #ffffff; }
+.bnav-item[data-nav]:not([data-nav="sec-calendario"]):is(.is-active, :hover) svg { color: #ffffff; }
 
 /* KPI Strip */
 .kpi-grid {

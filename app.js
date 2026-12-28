@@ -2012,16 +2012,23 @@
   function setupScrollSpy() {
     const navItems = Array.from(document.querySelectorAll('.bnav-item'));
     const sections = navItems.map((a) => document.getElementById(a.dataset.nav)).filter(Boolean);
-    if (!('IntersectionObserver' in window) || sections.length === 0) return;
+    if (sections.length === 0) return;
 
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-      if (!visible.length) return;
-      const activeId = visible[0].target.id;
+    // Activo: el último bloque cuyo inicio ya pasó el 40% superior de la pantalla
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const line = window.innerHeight * 0.4;
+      const passed = sections.filter((s) => s.getBoundingClientRect().top <= line);
+      const activeId = (passed[passed.length - 1] || sections[0]).id;
       navItems.forEach((a) => a.classList.toggle('is-active', a.dataset.nav === activeId));
-    }, { rootMargin: '-20% 0px -55% 0px', threshold: [0.1, 0.4] });
-
-    sections.forEach((s) => observer.observe(s));
+    };
+    window.addEventListener('scroll', () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(update);
+    }, { passive: true });
+    update();
   }
 
   // Service Worker registration
