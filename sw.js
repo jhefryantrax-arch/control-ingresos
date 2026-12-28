@@ -1,4 +1,4 @@
-const CACHE_NAME = 'control-ingresos-v4';
+const CACHE_NAME = 'control-ingresos-v5';
 // Plan de recordatorios escrito por app.js; sobrevive a los cambios de versión
 const REMINDERS_CACHE = 'control-ingresos-recordatorios';
 const APP_SHELL = [
@@ -7,7 +7,6 @@ const APP_SHELL = [
   './styles.css',
   './app.js',
   './manifest.webmanifest',
-  './icons/favicon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

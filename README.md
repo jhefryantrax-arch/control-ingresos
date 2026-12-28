@@ -9,7 +9,7 @@ Aplicación web progresiva (PWA) **100 % autocontenida y offline** para registra
 - `app.js` — Lógica, cálculos en tiempo real, `localStorage`, exportación CSV/JSON, prompt de instalación y registro del Service Worker.
 - `manifest.webmanifest` — Manifiesto instalable con iconos estándar y *maskable*.
 - `sw.js` — Service Worker para caché offline y actualización limpia de versiones.
-- `icons/` — Iconos PNG (`192x192`, `512x512`, `maskable`, `apple-touch-icon` `180x180`) y `favicon.svg`.
+- `icons/` — Iconos PNG (`192x192`, `512x512`, `maskable`, `apple-touch-icon` `180x180`).
 
 ## Cómo publicarla gratis para instalarla en tu celular
 
