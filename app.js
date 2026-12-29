@@ -172,7 +172,10 @@
       metaTheme.setAttribute('content', isDark ? '#0b1117' : '#0d9488');
     }
     if (isAndroidApk() && typeof window.AndroidBridge.setSystemTheme === 'function') {
-      try { window.AndroidBridge.setSystemTheme(isDark); } catch (_) {}
+      const paintSystemBars = () => { try { window.AndroidBridge.setSystemTheme(isDark); } catch (_) {} };
+      // Durante la animación de apertura, las barras de Android siguen oscuras
+      if (document.documentElement.classList.contains('splashing')) window.addEventListener('splashend', paintSystemBars, { once: true });
+      else paintSystemBars();
     }
   }
 
@@ -2014,20 +2017,67 @@
     const sections = navItems.map((a) => document.getElementById(a.dataset.nav)).filter(Boolean);
     if (sections.length === 0) return;
 
+    const nav = navItems[0].parentElement;
+    const pill = document.createElement('div');
+    pill.className = 'bnav-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    navItems.forEach((a) => {
+      const copy = document.createElement('span');
+      copy.className = 'bnav-item';
+      copy.append(...Array.from(a.children, (el) => el.cloneNode(true)));
+      pill.append(copy);
+    });
+    nav.append(pill);
+
+    let current = -1;
+    const setActive = (id) => {
+      const index = navItems.findIndex((a) => a.dataset.nav === id);
+      if (index === current) return;
+      pill.classList.toggle('to-right', index > current);
+      pill.classList.toggle('to-left', index < current);
+      current = index;
+      const step = 100 / navItems.length;
+      pill.style.setProperty('--pill-l', `${index * step}%`);
+      pill.style.setProperty('--pill-r', `${(navItems.length - 1 - index) * step}%`);
+      pill.style.setProperty('--pill-color', getComputedStyle(navItems[index]).getPropertyValue('--block'));
+      navItems.forEach((a, i) => {
+        a.classList.toggle('is-active', i === index);
+        if (i === index) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      });
+    };
+
     // Activo: el último bloque cuyo inicio ya pasó el 40% superior de la pantalla
     let queued = false;
+    let tapTimer = null; // tras tocar un botón, la pastilla va directo sin parar en los bloques intermedios
     const update = () => {
       queued = false;
+      if (tapTimer) return;
       const line = window.innerHeight * 0.4;
       const passed = sections.filter((s) => s.getBoundingClientRect().top <= line);
-      const activeId = (passed[passed.length - 1] || sections[0]).id;
-      navItems.forEach((a) => a.classList.toggle('is-active', a.dataset.nav === activeId));
+      setActive((passed[passed.length - 1] || sections[0]).id);
     };
+    const holdTap = (ms) => {
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(releaseTap, ms);
+    };
+    const releaseTap = () => {
+      clearTimeout(tapTimer);
+      tapTimer = null;
+      update();
+    };
+    navItems.forEach((a) => a.addEventListener('click', () => {
+      setActive(a.dataset.nav);
+      holdTap(700); // margen para que empiece a moverse en un celular lento
+    }));
     window.addEventListener('scroll', () => {
+      if (tapTimer) holdTap(200); // 200 ms sin desplazarse: ya llegó
       if (queued) return;
       queued = true;
       requestAnimationFrame(update);
     }, { passive: true });
+    // Si el usuario desliza con el dedo, manda el desplazamiento
+    window.addEventListener('touchmove', () => { if (tapTimer) releaseTap(); }, { passive: true });
     update();
   }
 

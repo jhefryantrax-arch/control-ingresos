@@ -3,9 +3,10 @@
     <string name="app_name">Mis Ingresos</string>
     <color name="ic_launcher_background">#33255C</color>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#F3F5F8</item>
-        <item name="android:statusBarColor">#F3F5F8</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <!-- Fondo de la animación de apertura; después app.js pinta las barras según el tema -->
+        <item name="android:windowBackground">#21163F</item>
+        <item name="android:statusBarColor">#21163F</item>
+        <item name="android:navigationBarColor">#21163F</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

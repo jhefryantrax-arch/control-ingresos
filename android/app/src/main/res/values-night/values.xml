@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B1117</item>
-        <item name="android:statusBarColor">#0B1117</item>
-        <item name="android:navigationBarColor">#131B24</item>
+        <!-- Fondo de la animación de apertura; después app.js pinta las barras según el tema -->
+        <item name="android:windowBackground">#21163F</item>
+        <item name="android:statusBarColor">#21163F</item>
+        <item name="android:navigationBarColor">#21163F</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

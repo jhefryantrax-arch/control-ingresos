@@ -18,9 +18,45 @@
   <script>
     // Solo en el APK: con PIN activo, nada se muestra hasta desbloquear
     if (window.AndroidBridge && AndroidBridge.pinEnabled && AndroidBridge.pinEnabled()) document.documentElement.classList.add('locked');
+    // Animación de apertura: en el APK o con la app instalada, no en una pestaña del navegador
+    if (window.AndroidBridge || matchMedia('(display-mode: standalone)').matches || navigator.standalone) document.documentElement.classList.add('splashing');
   </script>
 </head>
 <body>
+  <!-- Animación de apertura -->
+  <div id="splash" aria-hidden="true">
+    <div class="splash-brand">
+      <img src="./icons/icon-512.png" alt="" width="92" height="92" />
+      <div class="splash-text">
+        <p class="splash-name">Mis Ingresos</p>
+        <p class="splash-tagline">Control de ingresos y gastos</p>
+      </div>
+    </div>
+    <p class="splash-by">by jp-antrax</p>
+  </div>
+  <script>
+    // Independiente de app.js, para que la apertura nunca se quede trabada
+    (function () {
+      var root = document.documentElement;
+      if (!root.classList.contains('splashing')) return;
+      var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var rising = false;
+      function finish() {
+        if (!root.classList.contains('splashing')) return;
+        root.classList.remove('splashing', 'splash-out');
+        window.dispatchEvent(new Event('splashend'));
+      }
+      function rise() {
+        if (rising) return;
+        rising = true;
+        if (calm) { finish(); return; }
+        root.classList.add('splash-out');
+        setTimeout(finish, 780);
+      }
+      setTimeout(rise, calm ? 900 : 2000);
+      document.getElementById('splash').addEventListener('click', rise); // tocar la adelanta
+    })();
+  </script>
   <div class="app-shell">
 
     <!-- Header -->

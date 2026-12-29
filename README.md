@@ -36,6 +36,10 @@ python3 -m http.server 8080
 
 Luego abre `http://localhost:8080` (`localhost` también permite probar el Service Worker y la instalación).
 
+## Animación de apertura
+
+Se ve en el APK y en la web instalada (`#splash` en `index.html`). Dura unos 2,8 s y se adelanta tocando la pantalla.
+
 ## Recordatorios
 
 - **Ingresos del día** (20:00): solo si ese día no registraste ingresos.

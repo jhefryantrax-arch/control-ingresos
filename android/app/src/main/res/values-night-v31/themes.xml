@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <!-- Fondo de la animación de apertura; después app.js pinta las barras según el tema -->
+        <item name="android:windowBackground">#21163F</item>
+        <item name="android:statusBarColor">#21163F</item>
+        <item name="android:navigationBarColor">#21163F</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <!-- Android 12+: sin el icono fijo del sistema, para que empiece directo nuestra animación -->
+        <item name="android:windowSplashScreenBackground">#21163F</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
         hideFromRecents();
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor("#0b1117"));
+        rootLayout.setBackgroundColor(Color.parseColor("#21163F")); // igual que la animación de apertura
 
         webView = new WebView(this);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
