@@ -1698,3 +1698,4 @@ h1, h2, h3, h4, p {
 .panel-notice-link { display: inline-block; margin-top: 8px; padding: 4px 0; font-size: 14px; font-weight: 700; color: #ffffff; text-decoration: underline; }
 .panel-notice-close { flex-shrink: 0; width: 40px; height: 40px; margin: -6px 0; border: 0; background: none; color: inherit; font-size: 17px; cursor: pointer; }
 #blockedOverlay { z-index: 90; }
+#panelNotices:empty { display: none; }
