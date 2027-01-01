@@ -124,6 +124,8 @@
     </header>
 
     <!-- Daily income reminder (in-app) -->
+    <div id="panelNotices" aria-live="polite"></div>
+
     <div id="dailyBanner" class="banner banner-primary hidden" role="status">
       <strong class="flex-1">¿Ya añadiste tus ingresos hoy?</strong>
       <div class="banner-actions">
@@ -660,6 +662,7 @@
         <p class="text-sm text-muted">Inicia sesión y tus ingresos, gastos y agenda se guardarán solos en tu cuenta. Si cambias de celular, los recuperas.</p>
         <button id="welcomeGoogleBtn" type="button" class="btn btn-primary">Continuar con Google</button>
         <button id="welcomeSkipGoogleBtn" type="button" class="btn btn-subtle">Ahora no</button>
+        <p class="text-sm text-muted">El administrador puede ver tu nombre, correo, versión y último ingreso. Tus ingresos y gastos son privados.</p>
       </div>
       <div id="welcomeStep2" class="stack hidden">
         <h3 class="card-title">Protege la app con un PIN</h3>
@@ -667,6 +670,15 @@
         <button id="welcomePinBtn" type="button" class="btn btn-primary">Crear PIN</button>
         <button id="welcomeSkipPinBtn" type="button" class="btn btn-subtle">Ahora no</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Access suspended by the administrator -->
+  <div id="blockedOverlay" class="modal-overlay center-always hidden">
+    <div role="alertdialog" aria-modal="true" aria-labelledby="blockedTitle" class="modal-panel modal-panel-sm stack">
+      <h3 id="blockedTitle" class="card-title">Tu acceso fue suspendido</h3>
+      <p class="text-sm text-muted">Tus datos no se borraron. Si crees que es un error, escríbele al administrador.</p>
+      <button id="blockedSignOutBtn" type="button" class="btn btn-subtle">Cerrar sesión</button>
     </div>
   </div>
 

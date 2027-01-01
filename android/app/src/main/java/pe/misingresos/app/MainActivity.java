@@ -427,6 +427,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setNoticeTopics(String topicsJson) {
+            NoticeTopics.set(getApplicationContext(), topicsJson);
+        }
+
+        @JavascriptInterface
         public boolean notificationsAllowed() {
             return Reminders.manager(MainActivity.this).areNotificationsEnabled();
         }

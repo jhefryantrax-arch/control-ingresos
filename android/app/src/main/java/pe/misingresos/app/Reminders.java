@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import android.service.notification.StatusBarNotification;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -17,6 +19,10 @@ import org.json.JSONObject;
 /** Guarda el plan que calcula app.js, programa la siguiente alarma y muestra los avisos. */
 final class Reminders {
     private static final String CHANNEL_ID = "recordatorios";
+    /** Avisos del panel de administrador. El mismo nombre está en el manifiesto y en el envío. */
+    private static final String NOTICE_CHANNEL_ID = "avisos";
+    /** Firebase usa este prefijo en los avisos que muestra por su cuenta. */
+    private static final String NOTICE_TAG = "FCM-";
     private static final String PREFS = "reminders_prefs";
     private static final String KEY_PLAN = "plan";
     private static final String KEY_LAST = "last";
@@ -36,7 +42,11 @@ final class Reminders {
                 .putString(KEY_PLAN, planJson)
                 .putLong(KEY_LAST, System.currentTimeMillis())
                 .apply();
-        manager(context).cancelAll();
+        // Solo se quitan los recordatorios: los avisos del panel se quedan hasta que los cierren
+        for (StatusBarNotification shown : manager(context).getActiveNotifications()) {
+            String tag = shown.getTag();
+            if (tag == null || !tag.startsWith(NOTICE_TAG)) manager(context).cancel(tag, shown.getId());
+        }
         scheduleNext(context);
     }
 
@@ -80,12 +90,30 @@ final class Reminders {
     }
 
     static void show(Context context, String tag, String title, String body) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager(context).createNotificationChannel(new NotificationChannel(
+                    CHANNEL_ID, "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT));
+        }
+        post(context, CHANNEL_ID, tag, title, body);
+    }
+
+    static void createNoticeChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager(context).createNotificationChannel(new NotificationChannel(
+                    NOTICE_CHANNEL_ID, "Avisos", NotificationManager.IMPORTANCE_HIGH));
+        }
+    }
+
+    static void showNotice(Context context, String title, String body) {
+        createNoticeChannel(context);
+        post(context, NOTICE_CHANNEL_ID, NOTICE_TAG + System.currentTimeMillis(), title, body);
+    }
+
+    private static void post(Context context, String channel, String tag, String title, String body) {
         NotificationManager manager = manager(context);
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(new NotificationChannel(
-                    CHANNEL_ID, "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT));
-            builder = new Notification.Builder(context, CHANNEL_ID);
+            builder = new Notification.Builder(context, channel);
         } else {
             builder = new Notification.Builder(context);
         }

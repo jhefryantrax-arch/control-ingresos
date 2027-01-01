@@ -1679,3 +1679,22 @@ h1, h2, h3, h4, p {
 .font-bold { font-weight: 700; }
 .hide-mobile { display: none; }
 @media (min-width: 640px) { .hide-mobile { display: table-cell; } }
+
+/* Avisos del administrador */
+.panel-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 13px 8px 13px 15px;
+  border: 1px solid #2f7fd6;
+  border-radius: var(--radius-lg);
+  background: #1d4ed8;
+  color: #ffffff;
+}
+.panel-notice-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.panel-notice-title { font-size: 16px; }
+.panel-notice-text { margin-top: 4px; font-size: 14px; white-space: pre-line; }
+.panel-notice-link { display: inline-block; margin-top: 8px; padding: 4px 0; font-size: 14px; font-weight: 700; color: #ffffff; text-decoration: underline; }
+.panel-notice-close { flex-shrink: 0; width: 40px; height: 40px; margin: -6px 0; border: 0; background: none; color: inherit; font-size: 17px; cursor: pointer; }
+#blockedOverlay { z-index: 90; }

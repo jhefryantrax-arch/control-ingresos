@@ -1275,12 +1275,193 @@
       auth.languageCode = 'es';
       await auth.authStateReady();
       firebase = { auth, authSdk, fs, db: fs.getFirestore(app) };
+      authSdk.onAuthStateChanged(auth, (user) => {
+        if (user) panelLink.start(fs, firebase.db, user);
+        else panelLink.stop();
+      });
       return firebase;
     }).catch(() => {
       firebasePromise = null; // permite reintentar cuando vuelva la conexión
       throw Object.assign(new Error('Firebase'), { cloud: 'network' });
     });
     return firebasePromise;
+  }
+
+  // ------------------------------------------------------------------
+  // Enlace con el panel de administrador (carpeta /panel de Mi-Vehiculo)
+  //   perfiles/{uid} -> nombre, correo y uso de cada app (lo escribe la persona)
+  //   avisos/{id}    -> mensajes del administrador
+  //   bloqueos/{uid} -> { vehiculo, ingresos } en true si se suspendió el acceso
+  // Si las reglas de Firestore aún no lo permiten, la app sigue igual que siempre.
+  // ------------------------------------------------------------------
+  function createPanelLink({ app, version, platform, box, onBlocked, setTopics }) {
+    const CLOSED_KEY = 'panel_avisos_cerrados_v1';
+    let session = null;
+
+    const load = (key, fallback) => {
+      try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+    };
+    const store = (key, value) => {
+      try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* sin espacio */ }
+    };
+    const blockKey = uid => `panel_bloqueado_v1_${app}_${uid}`;
+    const peruDay = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+
+    function element(tag, className, text) {
+      const el = document.createElement(tag);
+      el.className = className;
+      if (text) el.textContent = text;
+      return el;
+    }
+
+    function render() {
+      box.replaceChildren();
+      if (!session || session.blocked) return;
+      const closed = load(CLOSED_KEY, []);
+      Object.values(session.lists).flat()
+        .filter(a => a.enApp === true && Array.isArray(a.apps) && a.apps.includes(app)
+          && String(a.hasta || '') >= peruDay() && !closed.includes(a.id))
+        .sort((a, b) => b.orden - a.orden)
+        .slice(0, 3)
+        .forEach(a => {
+          const card = element('section', 'panel-notice');
+          const body = element('div', 'panel-notice-body');
+          body.append(element('strong', 'panel-notice-title', String(a.titulo || '')));
+          if (a.texto) body.append(element('p', 'panel-notice-text', String(a.texto)));
+          if (/^https:\/\//.test(a.enlace || '')) {
+            const link = element('a', 'panel-notice-link', 'Abrir enlace');
+            link.href = a.enlace;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            body.append(link);
+          }
+          const close = element('button', 'panel-notice-close', '✕');
+          close.type = 'button';
+          close.setAttribute('aria-label', 'Quitar aviso');
+          close.addEventListener('click', () => {
+            store(CLOSED_KEY, [...load(CLOSED_KEY, []), a.id].slice(-200));
+            render();
+          });
+          card.append(body, close);
+          box.append(card);
+        });
+    }
+
+    async function saveProfile(s) {
+      if (s.blocked || Date.now() - s.profileAt < 6 * 3600e3) return;
+      s.profileAt = Date.now();
+      try {
+        const { fs, user } = s;
+        const ref = fs.doc(s.db, 'perfiles', user.uid);
+        const snap = await fs.getDoc(ref);
+        const known = snap.exists() && snap.data().apps && snap.data().apps[app];
+        const use = { version, plataforma: platform, ultimo: fs.serverTimestamp() };
+        if (!known) use.primero = fs.serverTimestamp();
+        await fs.setDoc(ref, {
+          nombre: String(user.displayName || '').slice(0, 100),
+          correo: user.email,
+          apps: { [app]: use }
+        }, { merge: true });
+      } catch {
+        s.profileAt = 0; // se intenta otra vez al volver a la app
+      }
+    }
+
+    function setBlocked(s, blocked) {
+      const changed = s.blocked !== blocked;
+      s.blocked = blocked;
+      store(blockKey(s.user.uid), blocked);
+      if (changed) {
+        onBlocked(blocked);
+        setTopics(blocked ? [] : [app, `${app}_${s.user.uid}`]);
+        render();
+      }
+      saveProfile(s);
+    }
+
+    function start(fs, db, user) {
+      stop(false);
+      const s = { fs, db, user, blocked: load(blockKey(user.uid), false) === true, lists: {}, profileAt: 0, off: [] };
+      session = s;
+      onBlocked(s.blocked);
+      setTopics(s.blocked ? [] : [app, `${app}_${user.uid}`]);
+      const opts = { includeMetadataChanges: true };
+      const ignore = () => {};
+      s.off.push(fs.onSnapshot(fs.doc(db, 'bloqueos', user.uid), opts, snap => {
+        if (session !== s || snap.metadata.fromCache) return;
+        setBlocked(s, snap.exists() && snap.data()[app] === true);
+      }, ignore));
+      ['todos', user.uid].forEach(target => {
+        const q = fs.query(fs.collection(db, 'avisos'), fs.where('para', '==', target));
+        s.off.push(fs.onSnapshot(q, snap => {
+          if (session !== s) return;
+          s.lists[target] = snap.docs.map(d => {
+            const a = d.data();
+            return { ...a, id: d.id, orden: a.creado && a.creado.toMillis ? a.creado.toMillis() : 0 };
+          });
+          render();
+        }, ignore));
+      });
+    }
+
+    function stop(signedOut = true) {
+      if (session) session.off.forEach(fn => fn());
+      session = null;
+      render();
+      if (signedOut) {
+        onBlocked(false);
+        setTopics([]);
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && session) {
+        saveProfile(session);
+        render();
+      }
+    });
+
+    return { start, stop, isBlocked: uid => load(blockKey(uid), false) === true };
+  }
+
+  let panelLink = null;
+  let accessBlocked = false;
+
+  function setAccessBlocked(blocked) {
+    document.getElementById('blockedOverlay').classList.toggle('hidden', !blocked);
+    if (blocked === accessBlocked) return;
+    accessBlocked = blocked;
+    if (!blocked && cloud.email) cloudLoadNow();
+  }
+
+  // El APK se suscribe a las notificaciones que envía el panel
+  function setPanelTopics(topics) {
+    if (!isAndroidApk() || typeof window.AndroidBridge.setNoticeTopics !== 'function') return;
+    window.AndroidBridge.setNoticeTopics(JSON.stringify(topics));
+    if (!topics.length || window.AndroidBridge.notificationsAllowed()) return;
+    try {
+      if (localStorage.getItem('panel_permiso_v1')) return; // se pregunta una sola vez
+      localStorage.setItem('panel_permiso_v1', '1');
+    } catch (_) { return; }
+    // Este permiso es para los avisos: no debe activar los recordatorios
+    window.__onNotificationPermission = () => {
+      window.__onNotificationPermission = onNotificationPermission;
+      renderReminders();
+    };
+    window.AndroidBridge.requestNotifications();
+  }
+
+  function initPanelLink() {
+    const apk = isAndroidApk();
+    panelLink = createPanelLink({
+      app: 'ingresos',
+      version: (apk && typeof window.AndroidBridge.appVersion === 'function' && window.AndroidBridge.appVersion()) || 'web',
+      platform: apk ? 'apk' : 'web',
+      box: document.getElementById('panelNotices'),
+      onBlocked: setAccessBlocked,
+      setTopics: setPanelTopics
+    });
+    document.getElementById('blockedSignOutBtn').addEventListener('click', finishSignOut);
   }
 
   function cloudErrorCode(err) {
@@ -1419,7 +1600,7 @@
   }
 
   function cloudSaveNow() {
-    if (!cloud.email || cloudBusy || cloudPaused) return;
+    if (!cloud.email || cloudBusy || cloudPaused || accessBlocked) return;
     if (state.isDemo || cloudHash() === cloud.hash) { renderAccount(); return; }
     cloudBusy = true;
     cloudSentHash = cloudHash();
@@ -1428,7 +1609,7 @@
   }
 
   function cloudLoadNow() {
-    if (!cloud.email || cloudBusy || cloudPaused) return;
+    if (!cloud.email || cloudBusy || cloudPaused || accessBlocked) return;
     cloudBusy = true;
     cloudLoad();
     renderAccount();
@@ -1538,19 +1719,21 @@
     openConfirm(
       '¿Cerrar sesión de Google?',
       'Tus datos siguen en este celular y en tu cuenta, pero los cambios nuevos ya no se guardarán en Google.',
-      () => {
-        clearTimeout(cloudTimer);
-        cloud = { email: '', modified: '', hash: '', savedAt: 0 };
-        cloudError = '';
-        cloudPaused = false;
-        cloudConflict = null;
-        storeCloud();
-        renderAccount();
-        loadFirebase().then(({ auth, authSdk }) => authSdk.signOut(auth)).catch(() => {});
-        if (isAndroidApk()) window.AndroidBridge.googleSignOut();
-        showToast('Sesión cerrada');
-      }
+      finishSignOut
     );
+  }
+
+  function finishSignOut() {
+    clearTimeout(cloudTimer);
+    cloud = { email: '', modified: '', hash: '', savedAt: 0 };
+    cloudError = '';
+    cloudPaused = false;
+    cloudConflict = null;
+    storeCloud();
+    renderAccount();
+    loadFirebase().then(({ auth, authSdk }) => authSdk.signOut(auth)).catch(() => {});
+    if (isAndroidApk()) window.AndroidBridge.googleSignOut();
+    showToast('Sesión cerrada');
   }
 
   function renderAccount() {
@@ -1726,6 +1909,7 @@
       renderAccount();
     };
     loadCloudState();
+    initPanelLink();
     document.getElementById('sec-cuenta').classList.remove('hidden');
     on('googleSignInBtn', signIn);
     on('googleSyncBtn', cloudSync);
