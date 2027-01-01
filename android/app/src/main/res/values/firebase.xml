@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Datos públicos del proyecto de Firebase, para recibir los avisos del panel -->
 <resources>
+    <string name="google_app_id" translatable="false">1:446701803219:android:a19b14c126f767b8eae626</string>
     <string name="project_id" translatable="false">mi-vehicul</string>
     <string name="gcm_defaultSenderId" translatable="false">446701803219</string>
     <string name="google_api_key" translatable="false">AIzaSyBnRphrj2hhgng6FxEKiVa8PAxRjvvnOcQ</string>
