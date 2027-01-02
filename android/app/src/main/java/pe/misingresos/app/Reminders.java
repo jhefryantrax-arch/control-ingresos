@@ -28,7 +28,7 @@ final class Reminders {
     private static final String KEY_LAST = "last";
     /** Tras un reinicio, no mostrar avisos con más de 12 horas de atraso. */
     private static final long MAX_DELAY_MS = 12L * 60 * 60 * 1000;
-    private static final long JUST_DUE_MS = 30L * 60 * 1000;
+    private static final long JUST_DUE_MS = 2L * 60 * 60 * 1000;
 
     private Reminders() {}
 
