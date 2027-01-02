@@ -45,7 +45,10 @@
 
   let highlightedWeekIndex = null;
   let agendaKind = 'pay';
+  // Día en que se ocultó el aviso de ingresos: se guarda para que siga oculto al volver a abrir la app
+  const BANNER_HIDDEN_KEY = 'control_ingresos_aviso_oculto_v1';
   let dailyBannerHiddenOn = '';
+  try { dailyBannerHiddenOn = localStorage.getItem(BANNER_HIDDEN_KEY) || ''; } catch (_) {}
   let reminderSyncTimer = null;
   let txType = 'expense';
   let modalTxType = 'expense';
@@ -2543,6 +2546,7 @@
     document.getElementById('dailyBannerAddBtn').addEventListener('click', () => openDayModal(currentDateKey()));
     document.getElementById('dailyBannerHideBtn').addEventListener('click', () => {
       dailyBannerHiddenOn = currentDateKey();
+      try { localStorage.setItem(BANNER_HIDDEN_KEY, dailyBannerHiddenOn); } catch (_) {}
       renderDailyBanner();
     });
     document.addEventListener('visibilitychange', () => {
