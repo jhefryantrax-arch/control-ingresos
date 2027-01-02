@@ -28,25 +28,32 @@ final class Reminders {
     private static final String KEY_LAST = "last";
     /** Tras un reinicio, no mostrar avisos con más de 12 horas de atraso. */
     private static final long MAX_DELAY_MS = 12L * 60 * 60 * 1000;
+    private static final long JUST_DUE_MS = 30L * 60 * 1000;
 
     private Reminders() {}
 
-    /** Reemplaza el plan completo. Se llama con la app abierta, así que lo ya vencido se da por visto. */
+    /**
+     * Reemplaza el plan completo. Se llama con la app abierta: lo vencido hace rato se da por visto, pero
+     * lo que acaba de tocar y aún no salió se muestra, para que abrir la app a esa hora no se lo trague.
+     */
     static synchronized void sync(Context context, String planJson) {
         try {
             new JSONArray(planJson);
         } catch (JSONException e) {
             return;
         }
+        long now = System.currentTimeMillis();
+        long from = Math.max(prefs(context).getLong(KEY_LAST, now), now - JUST_DUE_MS);
         prefs(context).edit()
                 .putString(KEY_PLAN, planJson)
-                .putLong(KEY_LAST, System.currentTimeMillis())
+                .putLong(KEY_LAST, now)
                 .apply();
         // Solo se quitan los recordatorios: los avisos del panel se quedan hasta que los cierren
         for (StatusBarNotification shown : manager(context).getActiveNotifications()) {
             String tag = shown.getTag();
             if (tag == null || !tag.startsWith(NOTICE_TAG)) manager(context).cancel(tag, shown.getId());
         }
+        showBetween(context, from, now);
         scheduleNext(context);
     }
 
@@ -54,6 +61,12 @@ final class Reminders {
     static synchronized void showDueAndReschedule(Context context) {
         long now = System.currentTimeMillis();
         long from = Math.max(prefs(context).getLong(KEY_LAST, now), now - MAX_DELAY_MS);
+        showBetween(context, from, now);
+        prefs(context).edit().putLong(KEY_LAST, now).apply();
+        scheduleNext(context);
+    }
+
+    private static void showBetween(Context context, long from, long now) {
         JSONArray plan = plan(context);
         for (int i = 0; i < plan.length(); i++) {
             JSONObject item = plan.optJSONObject(i);
@@ -63,8 +76,6 @@ final class Reminders {
                 show(context, item.optString("id"), item.optString("title"), item.optString("body"));
             }
         }
-        prefs(context).edit().putLong(KEY_LAST, now).apply();
-        scheduleNext(context);
     }
 
     private static void scheduleNext(Context context) {
@@ -83,8 +94,10 @@ final class Reminders {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         if (next == Long.MAX_VALUE) {
             alarms.cancel(alarm);
+        } else if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm);
         } else {
-            // Alarma inexacta: puede llegar con algunos minutos de atraso, pero no exige permiso especial
+            // Sin permiso de hora exacta puede llegar con varios minutos de atraso
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm);
         }
     }
