@@ -1278,6 +1278,7 @@
       auth.languageCode = 'es';
       await auth.authStateReady();
       firebase = { auth, authSdk, fs, db: fs.getFirestore(app) };
+      if (updateGate) updateGate.start(fs, firebase.db);
       authSdk.onAuthStateChanged(auth, (user) => {
         if (user) panelLink.start(fs, firebase.db, user);
         else panelLink.stop();
@@ -1427,6 +1428,80 @@
     return { start, stop, isBlocked: uid => load(blockKey(uid), false) === true };
   }
 
+  // ------------------------------------------------------------------
+  // Actualización obligatoria, controlada desde el panel de administrador
+  //   versiones/{app} -> { activo, minima, limite, enlace }
+  // Hasta la fecha límite solo avisa; después cierra el paso a las versiones menores que "minima".
+  // Se guarda en el celular para que valga también sin internet.
+  // ------------------------------------------------------------------
+  function createUpdateGate({ app, version, box, overlay, link }) {
+    const KEY = `panel_version_v1_${app}`;
+    const numbers = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
+
+    function isOlder(a, b) {
+      const x = numbers(a);
+      const y = numbers(b);
+      for (let i = 0; i < Math.max(x.length, y.length); i++) {
+        if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+      }
+      return false;
+    }
+
+    function saved() {
+      try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
+    }
+
+    function render() {
+      const rule = saved();
+      const needed = Boolean(rule && rule.activo === true && version && isOlder(version, rule.minima)
+        && /^\d{4}-\d{2}-\d{2}$/.test(rule.limite) && /^https:\/\//.test(rule.enlace));
+      const today = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10); // Perú
+      const days = needed ? Math.round((Date.parse(rule.limite) - Date.parse(today)) / 864e5) : 0;
+      overlay.classList.toggle('hidden', !(needed && days < 0));
+      box.replaceChildren();
+      if (!needed) return;
+      link.href = rule.enlace;
+      if (days < 0) return;
+
+      const card = document.createElement('section');
+      card.className = 'panel-notice';
+      const body = document.createElement('div');
+      body.className = 'panel-notice-body';
+      const title = document.createElement('strong');
+      title.className = 'panel-notice-title';
+      title.textContent = 'Hay una versión nueva';
+      const text = document.createElement('p');
+      text.className = 'panel-notice-text';
+      text.textContent = days === 0 ? 'Hoy es el último día para actualizar.'
+        : days === 1 ? 'Te queda 1 día para actualizar.' : `Te quedan ${days} días para actualizar.`;
+      const go = document.createElement('a');
+      go.className = 'panel-notice-link';
+      go.textContent = 'Actualizar';
+      go.href = rule.enlace;
+      go.target = '_blank';
+      go.rel = 'noopener noreferrer';
+      body.append(title, text, go);
+      card.append(body);
+      box.append(card);
+    }
+
+    function start(fs, db) {
+      fs.onSnapshot(fs.doc(db, 'versiones', app), { includeMetadataChanges: true }, snap => {
+        if (snap.metadata.fromCache) return;
+        try {
+          if (snap.exists()) localStorage.setItem(KEY, JSON.stringify(snap.data()));
+          else localStorage.removeItem(KEY);
+        } catch { /* sin espacio */ }
+        render();
+      }, () => {});
+    }
+
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+    render();
+    return { start };
+  }
+
+  let updateGate = null;
   let panelLink = null;
   let accessBlocked = false;
 
@@ -1464,6 +1539,16 @@
       onBlocked: setAccessBlocked,
       setTopics: setPanelTopics
     });
+    // La web siempre es la última versión: solo el APK puede quedarse atrás
+    if (apk && typeof window.AndroidBridge.appVersion === 'function') {
+      updateGate = createUpdateGate({
+        app: 'ingresos',
+        version: window.AndroidBridge.appVersion(),
+        box: document.getElementById('updateNotice'),
+        overlay: document.getElementById('updateOverlay'),
+        link: document.getElementById('updateLink')
+      });
+    }
     document.getElementById('blockedSignOutBtn').addEventListener('click', finishSignOut);
   }
 

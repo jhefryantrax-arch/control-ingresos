@@ -124,6 +124,7 @@
     </header>
 
     <!-- Daily income reminder (in-app) -->
+    <div id="updateNotice" aria-live="polite"></div>
     <div id="panelNotices" aria-live="polite"></div>
 
     <div id="dailyBanner" class="banner banner-primary hidden" role="status">
@@ -670,6 +671,15 @@
         <button id="welcomePinBtn" type="button" class="btn btn-primary">Crear PIN</button>
         <button id="welcomeSkipPinBtn" type="button" class="btn btn-subtle">Ahora no</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Outdated version: update required -->
+  <div id="updateOverlay" class="modal-overlay center-always hidden">
+    <div role="alertdialog" aria-modal="true" aria-labelledby="updateTitle" class="modal-panel modal-panel-sm stack">
+      <h3 id="updateTitle" class="card-title">Actualiza la app para seguir</h3>
+      <p class="text-sm text-muted">Esta versión ya no funciona. Instala la nueva encima de esta, sin desinstalar, y tus datos se mantienen.</p>
+      <a id="updateLink" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Actualizar</a>
     </div>
   </div>
 
